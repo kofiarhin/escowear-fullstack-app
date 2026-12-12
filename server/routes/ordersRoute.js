@@ -20,7 +20,7 @@ const { getOrderConfig } = require("../config/orders");
 const createOrdersRouter = (deps = {}) => {
   const models = { Order, OrderEvent, EmailOutbox, Product, User, TrackingChallenge, CheckoutEmailChallenge, PaymentProof, ...deps.models };
   const config = deps.config || getOrderConfig();
-  const { auth, optionalAuth } = createAuth(models.User);
+  const { auth, optionalAuth } = createAuth(models.User, { now: deps.now });
   const checkoutEmailService =
     deps.checkoutEmailService ||
     createCheckoutEmailService({ ...models, now: deps.now, randomInt: deps.randomInt, logger: deps.logger });

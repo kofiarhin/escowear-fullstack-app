@@ -32,7 +32,7 @@ const Footer = () => {
           <ul>
             <li><Link to="/#latest-releases">New Releases</Link></li>
             <li><Link to="/#collections">Collections</Link></li>
-            <li><Link to="/#about">About</Link></li>
+            <li><Link to="/about">About</Link></li>
           </ul>
         </nav>
         <nav aria-label="Account links">

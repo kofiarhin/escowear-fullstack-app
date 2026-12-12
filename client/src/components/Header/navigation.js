@@ -37,5 +37,5 @@ export const PRIMARY_NAV = [
     ],
   },
   { id: "new", label: "New Releases", to: "/#latest-releases" },
-  { id: "about", label: "About", to: "/#about" },
+  { id: "about", label: "About", to: "/about" },
 ];

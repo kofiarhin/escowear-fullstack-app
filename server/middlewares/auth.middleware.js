@@ -15,7 +15,7 @@ const bearerToken = (req) => {
 // Resolves the logged-in customer for a bearer token. Tokens that carry an
 // audience (e.g. guest order-access tokens) or no valid user id are rejected,
 // so a lookup can never degrade into an unfiltered query.
-const createAuth = (UserModel = User) => {
+const createAuth = (UserModel = User, { now } = {}) => {
   const resolveUser = async (token) => {
     let payload;
     try {
@@ -41,7 +41,7 @@ const createAuth = (UserModel = User) => {
     if (user.blocked) return { error: 403, message: "This account has been blocked", code: "ACCOUNT_BLOCKED" };
     // Unverified new accounts are never issued sessions; this also stops a
     // session for an account whose verification lapsed (IDE-152).
-    const state = verificationState(user);
+    const state = verificationState(user, now ? now() : undefined);
     if (state === "pending") return { error: 403, message: "Please verify your email address before signing in.", code: "EMAIL_NOT_VERIFIED" };
     if (state === "expired") return { error: 403, message: "This account has expired", code: "ACCOUNT_EXPIRED" };
     return { user, issuedAt: typeof payload.iat === "number" ? payload.iat : 0 };

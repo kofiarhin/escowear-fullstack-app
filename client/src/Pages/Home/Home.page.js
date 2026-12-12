@@ -268,7 +268,7 @@ const Home = () => {
               Choose your pair from our UK retailer selection, pay Escowear in GHS,
               and we handle purchasing, shipping and delivery in Ghana.
             </p>
-            <Link to="/store" className="home-link">Enter the store</Link>
+            <Link to="/about" className="home-link">About Escowear</Link>
           </div>
         </div>
       </section>

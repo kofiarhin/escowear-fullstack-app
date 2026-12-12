@@ -83,6 +83,7 @@ const startTestApp = async ({ config: configOverrides = {}, deps = {}, models = 
     proofUploadDir: proofDir,
     ...configOverrides,
   };
+  const now = deps.users?.now || deps.admin?.now || deps.orders?.now;
   const userDeps = { RateLimit: models.RateLimit, EmailOutbox: models.EmailOutbox, logger: silentLogger, User: models.User, ...(deps.users || {}) };
   const app = createApp({
     products: { Product: models.Product },
@@ -90,8 +91,8 @@ const startTestApp = async ({ config: configOverrides = {}, deps = {}, models = 
     featuredSneakers: { Product: models.Product, FeaturedSneakers: models.FeaturedSneakers },
     classics: { Product: models.Product, HomepageClassics: models.HomepageClassics },
     latestReleases: { Product: models.Product, HomepageLatestReleases: models.HomepageLatestReleases },
-    orders: { models, config, logger: silentLogger, ...deps.orders },
-    admin: { models, config, logger: silentLogger, ...deps.admin },
+    orders: { models, config, logger: silentLogger, ...(now ? { now } : {}), ...deps.orders },
+    admin: { models, config, logger: silentLogger, ...(now ? { now } : {}), ...deps.admin },
     users: userDeps,
   });
   const server = app.listen(0, "127.0.0.1");
