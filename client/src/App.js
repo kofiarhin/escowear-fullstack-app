@@ -8,6 +8,7 @@ import {
   Register,
   Login,
   Home,
+  About,
   Store,
   Cart,
   Details,
@@ -111,6 +112,7 @@ const App = () => {
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/check-email" element={<CheckEmail />} />
           <Route path="/verify-email" element={<VerifyEmail />} />
+          <Route path="/about" element={<About />} />
           <Route path="/store" element={<Store />} />
           <Route path="/cart" element={<Cart />} />
           <Route path="/wishlist" element={<Wishlist />} />

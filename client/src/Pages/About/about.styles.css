@@ -1,0 +1,137 @@
+.about-page {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.about-inner {
+  width: min(100% - 3rem, 72rem);
+  margin-inline: auto;
+}
+
+.about-hero {
+  padding-block: clamp(4rem, 11vw, 9rem);
+  color: #fff;
+  background: #161616;
+}
+
+.about-kicker {
+  margin: 0 0 1rem;
+  font-family: var(--font-condensed);
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.about-page h1,
+.about-page h2,
+.about-page h3 {
+  font-family: var(--font-display);
+}
+
+.about-page h1 {
+  margin: 0;
+  font-size: clamp(2.75rem, 10vw, 8.5rem);
+  line-height: 0.92;
+}
+
+.about-page h2 {
+  margin: 0 0 1rem;
+  font-size: clamp(2rem, 4.5vw, 3.75rem);
+  line-height: 1.05;
+}
+
+.about-page h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+}
+
+.about-intro,
+.about-story > p,
+.about-story > div > p,
+.about-steps p {
+  max-width: 47ch;
+  line-height: 1.6;
+}
+
+.about-intro {
+  margin-block: 1.5rem 0;
+  font-size: clamp(1rem, 2vw, 1.25rem);
+}
+
+.about-action {
+  display: inline-grid;
+  min-height: 2.75rem;
+  align-items: center;
+  margin-top: 1.25rem;
+  padding: 0.5rem 1.25rem;
+  color: var(--surface);
+  background: var(--text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.about-hero .about-action {
+  color: #161616;
+  background: #fff;
+}
+
+.about-page a:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px var(--surface);
+}
+
+.about-hero .about-action:focus-visible {
+  outline-color: #fff;
+  box-shadow: none;
+}
+
+.about-section {
+  padding-block: clamp(3rem, 8vw, 6rem);
+}
+
+.about-story,
+.about-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1.5rem, 5vw, 4rem);
+}
+
+.about-story {
+  align-items: center;
+}
+
+.about-process {
+  background: var(--surface-raised);
+}
+
+.about-steps {
+  margin: 2rem 0 0;
+  padding-inline-start: 1.5rem;
+}
+
+.about-steps li::marker {
+  font-weight: 700;
+}
+
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+
+.about-links a {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  color: inherit;
+  text-decoration: underline;
+}
+
+@media (width <= 42rem) {
+  .about-story,
+  .about-steps {
+    grid-template-columns: 1fr;
+  }
+}
