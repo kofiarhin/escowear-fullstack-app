@@ -31,7 +31,7 @@ const { createProductImageStorage } = require("../services/productImageStorage")
 const createAdminRouter = (deps = {}) => {
   const models = { Order, OrderEvent, EmailOutbox, User, PaymentProof, HeroSlide, FeaturedSneakers, HomepageClassics, HomepageLatestReleases, Product, ProductImageUpload, ...deps.models };
   const config = deps.config || getOrderConfig();
-  const { auth, requireAdmin } = createAuth(models.User);
+  const { auth, requireAdmin } = createAuth(models.User, { now: deps.now });
   const storage = deps.proofStorage || createProofStorage({ rootDir: config.proofUploadDir });
   const proofs =
     deps.proofs || createPaymentProofService({ ...models, storage, config, env: deps.env, now: deps.now, logger: deps.logger });
@@ -46,7 +46,7 @@ const createAdminRouter = (deps = {}) => {
   const verificationService =
     deps.verificationService ||
     createEmailVerificationService({ User: models.User, EmailOutbox: models.EmailOutbox, publicBaseUrl: deps.publicBaseUrl ?? config.publicBaseUrl, now: deps.now, logger: deps.logger });
-  const users = createAdminUsersController({ User: models.User, EmailOutbox: models.EmailOutbox, verificationService, logger: deps.logger });
+  const users = createAdminUsersController({ User: models.User, EmailOutbox: models.EmailOutbox, verificationService, now: deps.now, logger: deps.logger });
   const limiter = createRateLimiter({ windowMs: 60 * 1000, max: 120, keyFn: (req) => String(req.user?._id || req.ip) });
   const uploadLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 20, keyFn: (req) => String(req.user?._id || req.ip), message: "Too many image uploads, please try again later" });
 

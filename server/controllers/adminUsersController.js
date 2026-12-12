@@ -41,7 +41,7 @@ const adminUserSummary = (user, emailsById, now) => ({
 
 // Admins may view every account but only block or delete customer accounts
 // other than their own, so the console can never lock out an administrator.
-const createAdminUsersController = ({ User, EmailOutbox, verificationService, logger = console }) => {
+const createAdminUsersController = ({ User, EmailOutbox, verificationService, now: nowFn, logger = console }) => {
   const fail = (res, status, code, error) => res.status(status).json({ error, code });
 
   const handle = (label, message, fn) => async (req, res) => {
@@ -75,7 +75,7 @@ const createAdminUsersController = ({ User, EmailOutbox, verificationService, lo
     const emailIds = users.flatMap((user) => [user.verificationDeliveryEmailId, user.verificationLatestEmailId]).filter(Boolean);
     const emails = emailIds.length ? await EmailOutbox.find({ _id: { $in: emailIds } }).lean() : [];
     const emailsById = new Map(emails.map((message) => [String(message._id), message]));
-    const now = new Date();
+    const now = nowFn ? nowFn() : new Date();
     res.set("Cache-Control", "no-store");
     return res.json({ items: users.map((user) => adminUserSummary(user, emailsById, now)), pagination: { total, page, limit, pages: Math.ceil(total / limit) } });
   });
@@ -83,7 +83,7 @@ const createAdminUsersController = ({ User, EmailOutbox, verificationService, lo
   const summaryWithEmails = async (user) => {
     const ids = [user.verificationDeliveryEmailId, user.verificationLatestEmailId].filter(Boolean);
     const emails = ids.length ? await EmailOutbox.find({ _id: { $in: ids } }).lean() : [];
-    return adminUserSummary(user, new Map(emails.map((message) => [String(message._id), message])));
+    return adminUserSummary(user, new Map(emails.map((message) => [String(message._id), message])), nowFn ? nowFn() : undefined);
   };
 
   // Sends a fresh verification link to a pending new account. Not counted

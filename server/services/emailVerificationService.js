@@ -115,6 +115,7 @@ const createEmailVerificationService = ({
       kind,
       to: user.email,
       context: { name: user.name, link: linkFor(token), deadline: user.verificationDeadline },
+      now,
     });
     return message;
   };
@@ -361,6 +362,7 @@ const createEmailVerificationService = ({
         kind: "account_final_warning",
         to: claimed.email,
         context: { name: claimed.name, link: url, deadline: claimed.verificationDeadline },
+        now,
       });
       await User.updateOne({ _id: user._id }, { $set: { verificationLatestEmailId: message._id } });
     } catch (error) {
