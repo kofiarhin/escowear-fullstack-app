@@ -12,6 +12,7 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const ROOT = path.join(__dirname, '../..');
 const TOKEN = 'test-token-never-printed';
 const REMOTE = 'https://github.com/kofiarhin/escowear-fullstack-app';
+const REAL_STAT = execFileSync('sh', ['-c', 'command -v stat'], { encoding: 'utf8' }).trim();
 
 function git(cwd, ...args) {
   return execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
@@ -22,7 +23,7 @@ function write(file, content, mode = 0o644) {
   fs.writeFileSync(file, content, { mode });
 }
 
-function fixture({ productionRoot = '', fullDocker = false, swap = false } = {}) {
+function fixture({ productionRoot = '', fullDocker = false, swap = false, defaultTokenFile = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'escowear-deploysh-test-'));
   const origin = path.join(root, 'origin.git');
   const repo = path.join(root, 'repo');
@@ -68,6 +69,8 @@ exit 0
   write(path.join(repo, 'scripts/deploy.conf'), fs.readFileSync(path.join(ROOT, 'scripts/deploy.conf'), 'utf8')
     .replace(/^DEPLOY_DOCKER=.*$/m, `DEPLOY_DOCKER="${path.join(bin, 'docker')}"`)
     .replace(/^DEPLOY_PRODUCTION_ROOT=.*$/m, `DEPLOY_PRODUCTION_ROOT=${productionRoot}`)
+    // Empty disables the default token file; tests opt in to the fixture's own file.
+    .replace(/^DEPLOY_CI_TOKEN_FILE=.*$/m, `DEPLOY_CI_TOKEN_FILE=${defaultTokenFile ? path.join(root, 'token') : ''}`)
     .replace(/^DEPLOY_HEALTH_URL=.*$/m, `DEPLOY_HEALTH_URL=file://${path.join(root, 'health')}`)
     .replace(/^DEPLOY_PUBLIC_URL=.*$/m, `DEPLOY_PUBLIC_URL=file://${path.join(root, 'health')}`)
     .replace(/^DEPLOY_HEALTH_RETRIES=.*$/m, 'DEPLOY_HEALTH_RETRIES=2')
@@ -103,7 +106,7 @@ exit 0
   });
   const dockerCalls = () => fs.readFileSync(dockerLog, 'utf8');
   const cleanupCalls = () => (fs.existsSync(cleanupLog) ? fs.readFileSync(cleanupLog, 'utf8') : '');
-  return { repo, first, second, tip, tokenFile, run, dockerCalls, cleanupCalls };
+  return { repo, bin, first, second, tip, tokenFile, run, dockerCalls, cleanupCalls };
 }
 
 test('automated deploy fast-forwards to the requested tip; only the CI check gets the token', () => {
@@ -135,9 +138,71 @@ test('manual deploy with an exported token still works and keeps it from Docker'
   assert.doesNotMatch(f.dockerCalls(), /leaked/);
 });
 
+test('manual deploy uses the configured private token file when none is exported', () => {
+  const f = fixture({ defaultTokenFile: true });
+  const result = f.run({});
+  assert.match(result.stdout, new RegExp(`ci-stub token=ok file=none sha=${f.tip}`));
+  assert.match(result.stderr, /No existing container/);
+  assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.tip);
+  assert.doesNotMatch(f.dockerCalls(), /leaked/);
+  assert.doesNotMatch(result.stdout + result.stderr + f.dockerCalls(), new RegExp(TOKEN));
+});
+
+test('refuses the configured token file unless it is a private regular file of the deploying user', () => {
+  const cases = {
+    'readable by others': f => fs.chmodSync(f.tokenFile, 0o640),
+    empty: f => fs.writeFileSync(f.tokenFile, ''),
+    symlink: f => {
+      fs.renameSync(f.tokenFile, `${f.tokenFile}.real`);
+      fs.symlinkSync(`${f.tokenFile}.real`, f.tokenFile);
+    },
+    'owned by another user': f => write(path.join(f.bin, 'stat'),
+      `#!/bin/sh\n[ "$3" = "${f.tokenFile}" ] && { echo "${process.getuid() + 1} 600"; exit 0; }\nexec ${REAL_STAT} "$@"\n`, 0o755),
+  };
+  for (const [name, breakFile] of Object.entries(cases)) {
+    const f = fixture({ defaultTokenFile: true });
+    breakFile(f);
+    const result = f.run({});
+    assert.notEqual(result.status, 0, `should refuse: ${name}`);
+    assert.match(result.stderr, /CI-gate token file .* must be a non-empty regular file owned by the deploying user, mode 600/, name);
+    assert.doesNotMatch(result.stdout, /ci-stub|Fetching/, name);
+    assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.first, name);
+  }
+});
+
+test('an exported token or token file takes precedence over the configured file', () => {
+  // The configured file is made invalid: consulting it at all would fail the run.
+  const f = fixture({ defaultTokenFile: true });
+  fs.chmodSync(f.tokenFile, 0o644);
+  assert.match(f.run({ ESCOWEAR_GITHUB_TOKEN: TOKEN }).stdout, /ci-stub token=ok file=none/);
+
+  const g = fixture({ defaultTokenFile: true });
+  const explicit = `${g.tokenFile}.explicit`;
+  write(explicit, `${TOKEN}\n`, 0o600);
+  fs.chmodSync(g.tokenFile, 0o644);
+  assert.match(g.run({ ESCOWEAR_GITHUB_TOKEN_FILE: explicit }).stdout, /ci-stub token=ok file=none/);
+  assert.doesNotMatch(f.dockerCalls() + g.dockerCalls(), /leaked/);
+});
+
+test('fails closed before touching Git when no token is available anywhere', () => {
+  const missing = fixture({ defaultTokenFile: true });
+  fs.rmSync(missing.tokenFile);
+  for (const [f, args] of [[fixture(), []], [fixture(), ['--build']], [missing, []]]) {
+    const result = f.run({}, args);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /No CI-gate token/);
+    assert.doesNotMatch(result.stdout, /ci-stub|Fetching/);
+    assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.first);
+  }
+  // The read-only preflight never needs the token.
+  const check = fixture().run({}, ['--check']);
+  assert.doesNotMatch(check.stderr, /CI-gate token/);
+  assert.match(check.stderr, /No existing container/);
+});
+
 test('rejects a malformed expected commit', () => {
   const f = fixture();
-  const result = f.run({ DEPLOY_EXPECTED_SHA: 'HEAD~1' });
+  const result = f.run({ DEPLOY_EXPECTED_SHA: 'HEAD~1', ESCOWEAR_GITHUB_TOKEN: TOKEN });
   assert.match(result.stderr, /Invalid expected commit/);
   assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.first);
 });

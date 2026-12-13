@@ -166,6 +166,19 @@ No ACL on `/home/ubuntu` is needed and none is granted. The wrapper is root-owne
 
 ## Manual deploy (Beast operator)
 
-The manual path still works. After approving the release, run `npm run deploy` as `ubuntu` in the production checkout: `/home/ubuntu/deploy/escowear` once step 1 is done, `/home/ubuntu/projects/escowear` before that. Either export `ESCOWEAR_GITHUB_TOKEN` privately, or set `ESCOWEAR_GITHUB_TOKEN_FILE=/home/ubuntu/deploy/github-actions-read.token`. It fast-forwards to `origin/master`, applies the same CI and CSS lint gate, and pulls `kofiarhin/escowear:<sha>`, so the Deploy workflow's publish job must have finished for that commit. `npm run deploy:build` does the same but builds and tests the image on Beast instead of pulling (no Docker Hub needed). The fast-forward happens **before** the check, so a refused release can still update the local Git checkout; the live container is not replaced. `npm run deploy:check` is the read-only VPS preflight and does not check GitHub CI.
+The default manual entry point is the same wrapper GitHub Actions reaches through the `escowear-deploy` forced command. After approving the release, as `ubuntu` on Beast:
+
+```bash
+sha="$(git ls-remote https://github.com/kofiarhin/escowear-fullstack-app.git refs/heads/master | cut -f1)"
+echo "$sha"   # must be the approved commit
+/usr/local/sbin/escowear-deploy-run check
+/usr/local/sbin/escowear-deploy-run deploy "$sha"
+```
+
+The wrapper accepts only `check` or `deploy <current origin/master sha>`. It checks the private checkout, supplies the CI-gate token file, holds the single-flight lock, runs `deploy.sh` detached (a dropped SSH session cannot interrupt a release), prints only `[deploy]` lines and keeps the full log in `/home/ubuntu/deploy/automation/logs/`. It applies the same CI and CSS lint gate and pulls `kofiarhin/escowear:<sha>`, so the Deploy workflow's publish job must have finished for that commit.
+
+**Fallbacks** run `scripts/deploy.sh` directly, as `ubuntu` in `/home/ubuntu/deploy/escowear`: `npm run deploy:build` builds and tests the image on Beast instead of pulling (no Docker Hub needed); `npm run deploy:rollback` restores the previous image; `npm run deploy:check` is the read-only VPS preflight and does not check GitHub CI. `npm run deploy` still works but skips the wrapper's checkout checks and log; prefer the wrapper.
+
+For `deploy` and `--build`, `deploy.sh` takes the CI-gate token from, in order: `ESCOWEAR_GITHUB_TOKEN`; the file named by `ESCOWEAR_GITHUB_TOKEN_FILE`; otherwise `DEPLOY_CI_TOKEN_FILE` in `scripts/deploy.conf` (the wrapper's `/home/ubuntu/deploy/github-actions-read.token`). That default file is used only if it is a non-empty regular file, not a symlink, owned by the deploying user with mode 600; otherwise the deploy is refused. With no token at all, `deploy.sh` stops before fetching, so nothing changes. The token reaches only the CI check, never Docker or Compose. Once a token is found, the fast-forward happens **before** the check, so a refused release can still update the local Git checkout; the live container is not replaced.
 
 **Limit:** The gate trusts GitHub Actions' reported results; it does not catch every possible production runtime problem. Branch protection must be enabled separately to enforce checks on PR merges.

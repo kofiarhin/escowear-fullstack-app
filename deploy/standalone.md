@@ -1,5 +1,7 @@
 # Standalone Docker Compose deployment
 
+> **Escowear on Beast:** deploy with `escowear-deploy-run deploy <sha>`, not `npm run deploy`; see [Manual deploy](../docs/ci-deploy.md#manual-deploy-beast-operator). This page describes the generic `scripts/deploy.sh`.
+
 This feature does not deploy automatically from GitHub. After merging to master and pulling onto Beast, run inside the existing Escowear checkout:
 
 ```bash

@@ -53,6 +53,22 @@ mode="${1:-deploy}"
 # --build: manual fallback that builds and tests the image on Beast instead.
 case "$mode" in deploy|--build|--check|--rollback) ;; *) fail "Use --build, --check or --rollback" ;; esac
 if [[ "$mode" == deploy || "$mode" == --build ]]; then
+  # Resolve the CI-gate token before touching Git, so a missing token changes nothing.
+  # Precedence: ESCOWEAR_GITHUB_TOKEN, ESCOWEAR_GITHUB_TOKEN_FILE, then DEPLOY_CI_TOKEN_FILE
+  # (the file escowear-deploy-run uses), only when it is private to the current user.
+  default_token_file="${DEPLOY_CI_TOKEN_FILE:-}"
+  if [[ -z "$ci_token" && -z "$ci_token_file" && -n "$default_token_file" ]] \
+    && [[ -e "$default_token_file" || -L "$default_token_file" ]]; then
+    [[ -f "$default_token_file" && ! -L "$default_token_file" && -s "$default_token_file" \
+      && "$(stat -c '%u %a' "$default_token_file")" == "$(id -u) 600" ]] \
+      || fail "CI-gate token file $default_token_file must be a non-empty regular file owned by the deploying user, mode 600"
+    ci_token_file="$default_token_file"
+  fi
+  if [[ -z "$ci_token" && -n "$ci_token_file" ]]; then
+    ci_token="$(<"$ci_token_file")" || fail "Cannot read CI-gate token file"
+  fi
+  [[ -n "${ci_token//[[:space:]]/}" ]] \
+    || fail "No CI-gate token; deploy with escowear-deploy-run deploy <sha> (see docs/ci-deploy.md)"
   log "Fetching latest $DEPLOY_BRANCH"
   git fetch --quiet origin "$DEPLOY_BRANCH"
   target="refs/remotes/origin/$DEPLOY_BRANCH"
@@ -67,9 +83,6 @@ if [[ "$mode" == deploy || "$mode" == --build ]]; then
   [[ -z "$(git status --porcelain)" ]] || fail "Git tree changed unexpectedly"
   # Fail closed before image builds or service replacement unless CI and CSS lint passed
   # for exactly the SHA pulled from master. Token is never printed.
-  if [[ -z "$ci_token" && -n "$ci_token_file" ]]; then
-    ci_token="$(<"$ci_token_file")" || fail "Cannot read CI-gate token file"
-  fi
   ESCOWEAR_GITHUB_TOKEN="$ci_token" node "$ROOT/scripts/check-ci.cjs" "${DEPLOY_REMOTE#github.com/}" "$(git rev-parse HEAD)"
   unset ci_token
 fi
