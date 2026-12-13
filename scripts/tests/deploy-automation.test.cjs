@@ -38,8 +38,13 @@ echo "[deploy] stub args=$* expected=\${DEPLOY_EXPECTED_SHA:-none} token=\${ESCO
 echo "noise that must stay in the private log"
 exit "\${STUB_EXIT:-0}"
 `;
+const STUB_PRUNE = `#!/usr/bin/env bash
+echo "[deploy] prune stub args=$* expected=\${DEPLOY_EXPECTED_SHA:-none} file=\${ESCOWEAR_GITHUB_TOKEN_FILE:-none}"
+echo "prune noise that must stay in the private log"
+exit "\${STUB_EXIT:-0}"
+`;
 
-function fixture() {
+function fixture({ withPrune = true } = {}) {
   const root = tempDir();
   const base = path.join(root, 'base');
   fs.mkdirSync(base, { mode: 0o700 });
@@ -52,6 +57,7 @@ function fixture() {
   git(repo, 'switch', '--quiet', '-c', 'master');
   fs.mkdirSync(path.join(repo, 'scripts'));
   fs.writeFileSync(path.join(repo, 'scripts/deploy.sh'), STUB_DEPLOY);
+  if (withPrune) fs.writeFileSync(path.join(repo, 'scripts/deploy-prune.sh'), STUB_PRUNE);
   git(repo, 'add', '.');
   git(repo, 'commit', '--quiet', '-m', 'one');
   const first = git(repo, 'rev-parse', 'HEAD');
@@ -72,17 +78,20 @@ function fixture() {
   return { root, base, repo, state, tokenFile, first, tip, run };
 }
 
-test('SSH entry allows only check and deploy <40 lowercase hex>', () => {
+test('SSH entry allows only check, deploy <40 lowercase hex> and prune', () => {
   const entry = sshEntry();
   assert.equal(entry('check').stdout.trim(), 'RUN check');
+  assert.equal(entry('prune').stdout.trim(), 'RUN prune');
   const sha = 'ab'.repeat(20);
   assert.equal(entry(`deploy ${sha}`).stdout.trim(), `RUN deploy ${sha}`);
   for (const request of [undefined, '', 'bash', 'check extra', `deploy ${sha.toUpperCase()}`,
     `deploy ${sha.slice(1)}`, `deploy ${sha}0`, `deploy  ${sha}`, `deploy ${sha};id`,
-    `deploy ${sha} --rollback`, 'check\nid', `deploy $(id)`, 'deploy --rollback']) {
+    `deploy ${sha} --rollback`, 'check\nid', `deploy $(id)`, 'deploy --rollback',
+    'prune x', 'prune;id', ' prune', 'prune ', 'PRUNE', 'prune\nid', 'prune --volumes', `prune ${sha}`]) {
     const result = entry(request);
     assert.equal(result.status, 64, `should refuse ${JSON.stringify(request)}`);
     assert.doesNotMatch(result.stdout, /RUN/);
+    assert.match(result.stderr, /check \| deploy <40-hex-sha> \| prune|invalid commit SHA/);
   }
 });
 
@@ -189,4 +198,59 @@ test('rejects malformed wrapper arguments', () => {
   for (const args of [[], ['deploy'], ['deploy', 'abc'], ['check', 'x'], ['--rollback'], ['deploy', f.tip, 'x'], [`deploy ${f.tip}`]]) {
     assert.equal(f.run(args).status, 64, `should refuse ${args.join(' ')}`);
   }
+});
+
+test('prune mode runs scripts/deploy-prune.sh without the token, filtering output', () => {
+  const f = fixture();
+  fs.rmSync(f.tokenFile);
+  const result = f.run(['prune']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^\[deploy\] Starting prune /m);
+  assert.match(result.stdout, /^\[deploy\] prune stub args= expected=none file=none$/m);
+  assert.doesNotMatch(result.stdout, /noise|stub args=--check/);
+  const logs = fs.readdirSync(path.join(f.state, 'logs'));
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /-prune\.log$/);
+  assert.match(fs.readFileSync(path.join(f.state, 'logs', logs[0]), 'utf8'), /prune noise/);
+});
+
+test('prune mode propagates failure and keeps the same checkout checks', () => {
+  const failing = fixture();
+  const result = failing.run(['prune'], { STUB_EXIT: '4' });
+  assert.equal(result.status, 4);
+  assert.match(result.stdout, /FAILED with exit 4/);
+
+  const dirty = fixture();
+  fs.writeFileSync(path.join(dirty.repo, 'scripts/deploy-prune.sh'), '#!/bin/sh\necho "[deploy] tampered"\n');
+  const refused = dirty.run(['prune']);
+  assert.equal(refused.status, 66);
+  assert.match(refused.stderr, /uncommitted changes/);
+  assert.doesNotMatch(refused.stdout, /tampered/);
+});
+
+test('prune mode refuses when the checkout has no deploy-prune.sh', () => {
+  const f = fixture({ withPrune: false });
+  const result = f.run(['prune']);
+  assert.equal(result.status, 66);
+  assert.match(result.stderr, /deploy-prune\.sh is missing/);
+});
+
+test('prune mode refuses extra arguments and never overlaps a deployment request', () => {
+  const f = fixture();
+  for (const args of [['prune', 'x'], ['prune', f.tip], ['prune --volumes'], [`prune ${f.tip}`]]) {
+    assert.equal(f.run(args).status, 64, `should refuse ${args.join(' ')}`);
+  }
+  fs.mkdirSync(path.join(f.state, 'logs'), { recursive: true });
+  const result = spawnSync('flock', [path.join(f.state, 'run.lock'), 'bash', '-c', '"$0" prune', path.join(f.root, 'run')], {
+    encoding: 'utf8', env: { PATH: process.env.PATH, HOME: f.root },
+  });
+  assert.equal(result.status, 75);
+  assert.doesNotMatch(result.stdout, /prune stub/);
+});
+
+test('sudoers allows exactly check, deploy <sha> and prune', () => {
+  const rule = fs.readFileSync(path.join(AUTOMATION, 'sudoers.escowear-deploy'), 'utf8')
+    .split('\n').filter(line => line && !line.startsWith('#'));
+  assert.deepEqual(rule, ['escowear-deploy ALL=(ubuntu) NOPASSWD: /usr/local/sbin/escowear-deploy-run check, '
+    + '/usr/local/sbin/escowear-deploy-run ^deploy [0-9a-f]{40}$, /usr/local/sbin/escowear-deploy-run prune']);
 });

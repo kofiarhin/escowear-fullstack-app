@@ -167,6 +167,23 @@ test('removes only stopped, non-one-off containers of this service', t => {
   assert.ok(f.removed().includes(release(4)));
 });
 
+test('leaves the prune rollback pin alone and keeps the image it holds', t => {
+  // deploy-prune.sh's escowear-rollback-pin: created, never started, no Compose labels.
+  const f = fixture({
+    images: store(),
+    containers: [
+      { id: 'c1', image: id(1), project: 'escowear', service: 'web', state: 'running' },
+      { id: 'pin', image: id(9), state: 'created' },
+    ],
+  });
+  t.after(f.cleanup);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(f.state().containers.some(c => c.id === 'pin'));
+  assert.ok(f.refs().includes(rollback(9)));
+  assert.match(result.stdout, /Kept escowear:rollback-20261120010203-aaaaaaaaaaa9 \(live, rollback or used by a container\)/);
+});
+
 test('fails closed and removes nothing when Docker state cannot be read', t => {
   for (const failing of ['ps', 'inspect', 'ls']) {
     const f = fixture({ images: store(), containers: [{ id: 'c1', image: id(1), project: 'escowear', service: 'web', state: 'running' }], fail: [failing] });

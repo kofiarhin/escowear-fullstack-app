@@ -1,7 +1,8 @@
 #!/bin/sh
 # SSH forced command for the escowear-deploy account (installed root-owned in
-# /usr/local/sbin). The GitHub key can only ask for a read-only preflight or a
-# deployment of one exact commit; everything else is refused before sudo runs.
+# /usr/local/sbin). The GitHub key can only ask for a read-only preflight, a
+# deployment of one exact commit, or the post-deploy Docker prune (no arguments);
+# everything else is refused before sudo runs.
 set -eu
 
 run() { exec sudo -n -u ubuntu /usr/local/sbin/escowear-deploy-run "$@"; }
@@ -10,6 +11,9 @@ request="${SSH_ORIGINAL_COMMAND-}"
 case "$request" in
   check)
     run check
+    ;;
+  prune)
+    run prune
     ;;
   "deploy "*)
     sha="${request#deploy }"
@@ -21,5 +25,5 @@ case "$request" in
     exit 64
     ;;
 esac
-echo "escowear-deploy: command not allowed (use: check | deploy <40-hex-sha>)" >&2
+echo "escowear-deploy: command not allowed (use: check | deploy <40-hex-sha> | prune)" >&2
 exit 64

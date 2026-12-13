@@ -29,15 +29,18 @@ Deploy workflow (GitHub)
            4. build the release image (BuildKit, GitHub cache, policies "published"),
               run backend tests and the permission check in it, then push it
   deploy   5. (environment "production") ssh escowear-deploy@Beast "deploy <sha>"
+           6. only if step 5 succeeded: ssh escowear-deploy@Beast "prune" (warning only)
 Beast
   sshd     Match block: key only, forced command, no TTY/forwarding
-  escowear-deploy-ssh   accepts only "check" or "deploy <40-hex>"
+  escowear-deploy-ssh   accepts only "check", "deploy <40-hex>" or "prune"
   sudo     escowear-deploy → ubuntu, only /usr/local/sbin/escowear-deploy-run
   escowear-deploy-run   private checkout only (/home/ubuntu/deploy), clean master,
                         only GitHub commits, sha == origin/master, single-flight lock
   scripts/deploy.sh     fast-forward to exactly the SHA, CI gate, pull
                         kofiarhin/escowear:<sha>, verify revision label and policy
                         status, test, swap, health, rollback
+  scripts/deploy-prune.sh   ("prune") host-wide container + image prune that keeps
+                        the rollback image (see Post-deploy Docker prune)
 ```
 
 A failure at any step stops the run and fails the workflow: a failed publish skips the deploy job, and a failed pull, check or health check on Beast leaves (or restores) the previous release and returns a non-zero exit, which the deploy job reports as `::error::` and in the run summary.
@@ -62,7 +65,7 @@ A failure at any step stops the run and fails the workflow: a failed publish ski
 | Cache | BuildKit layers are cached in GitHub Actions (`scope=escowear-release`), so unchanged layers (such as `npm ci`) are reused between releases. |
 | Retention on Beast | The pulled image is retagged as `escowear:release-<sha12>` and the registry name removed; the post-deploy cleanup (below) keeps the last 3 releases and the rollback image. Docker Hub keeps every published SHA; prune it there manually if storage matters. |
 
-The restricted SSH interface is unchanged (`check` or `deploy <sha>`); Beast derives the image name from the SHA, so no image reference crosses the SSH boundary.
+The restricted SSH interface is `check`, `deploy <sha>` or `prune` (no arguments); Beast derives the image name from the SHA, so no image reference crosses the SSH boundary.
 
 **First deploy after this change.** The Beast wrapper starts the checkout's *current* `deploy.sh` before fast-forwarding, so the first deploy after merging IDE-155 still builds on Beast with the old script (the deploy job keeps its 45-minute limit for that). The publish job still pushes the image. Every later deploy pulls.
 
@@ -102,13 +105,39 @@ The preview is conservative: it does not remove stopped containers, so images th
 
 The deploy that merges this change still runs the previous `deploy.sh` (see *First deploy after this change*), which has the older inline cleanup. The new cleanup applies from the deploy after that. Alerts apply from the merge's own Deploy run.
 
+### Post-deploy Docker prune
+
+After **Run on Beast** succeeds for an automatic deploy (`workflow_run`), the deploy job's **Prune Docker on Beast** step sends `prune` over the same Tailscale SSH path, key and pinned host key, before the key is removed. It never runs for a manual `check` run or when the deploy failed. On Beast, `escowear-deploy-run prune` applies the same checks as `check` (private checkout, clean master, only GitHub commits, single-flight lock; no token needed) and runs `scripts/deploy-prune.sh` detached, returning only `[deploy]` lines. The full log is `/home/ubuntu/deploy/automation/logs/<time>-prune.log`.
+
+`deploy-prune.sh` runs `docker container prune -f`, then `docker image prune -af`. **Both are host-wide by owner approval (IDE-284)**: they also remove stopped containers and unused images of the other projects on Beast. Guarantees:
+
+- **Never touches volumes or running containers.** No `--volumes`, `docker volume prune`, `docker system prune` or builder prune. Container prune removes only stopped containers.
+- **Fails closed.** Nothing is pruned unless it holds `deploy.sh`'s lock (`.deploy-state/deploy.lock`, so it never overlaps a deploy or rollback) and the live `escowear/web` container is running and `healthy` (or running, if it has no healthcheck). An invalid `.deploy-state/previous-image` also stops it before anything is pruned.
+- **Keeps the rollback image.** `deploy.sh --rollback` needs the image in `.deploy-state/previous-image`, which no running container uses, so a plain `image prune -a` would delete it. After the container prune, the script creates (never starts) a container `escowear-rollback-pin` (label `escowear.rollback-pin=true`, no ports, no volumes) from that image, so the image prune keeps it. The next prune's container prune removes the old pin and pins the then-current rollback image. If the saved rollback image no longer exists, it logs that and prunes without a pin. A container named `escowear-rollback-pin` without the label stops the run before the image prune.
+- **Verifies afterwards** that the live container is still running on the same image ID and that the pinned rollback image still exists, and fails otherwise. It reports Docker's `Total reclaimed space` for each prune.
+- **Never fails a deploy.** The step is `continue-on-error`; a refusal or failure shows as a `::warning::` and a line in the run summary, and the `deployed` result and alert still reflect the deploy itself.
+
+Retention therefore changes: after a prune, Beast keeps only images that containers use (the live release, the pinned rollback image, other projects' running images). Older `escowear:release-*` images that `deploy-cleanup.sh` kept (`DEPLOY_KEEP_RELEASES`) are removed; Docker Hub still has every published SHA. `deploy-cleanup.sh` is unaffected: the pin has no Compose labels, so it is not one of the service containers cleanup removes, and the image it holds counts as in use.
+
+#### Beast-side sync required BEFORE merging
+
+Beast's installed wrapper, forced command and sudoers rule refuse `prune` (exit 64) until they are updated; without the sync the prune step only warns. With Kofi's approval, as root on Beast, from a reviewed checkout of this branch (not the `beast-agent`-writable tree):
+
+1. Compare first: `diff deploy/beast/automation/escowear-deploy-run /usr/local/sbin/escowear-deploy-run` (and the same for `escowear-deploy-ssh` and `/etc/sudoers.d/escowear-deploy`).
+2. **`escowear-deploy-run` carries two Beast-local lines that call `/home/ubuntu/.local/bin/beast-deploy-notify` (start and finish) and are not in this repository. Patch them into the new file (or apply the repository diff to the live file); do not overwrite it blindly.** Then install it root-owned: `install -o root -g root -m 0755 <patched file> /usr/local/sbin/escowear-deploy-run`, and `bash -n` it.
+3. `install -o root -g root -m 0755 deploy/beast/automation/escowear-deploy-ssh /usr/local/sbin/escowear-deploy-ssh` (`sh -n` it).
+4. Sudoers, validated before it becomes active: `install -o root -g root -m 0440 deploy/beast/automation/sudoers.escowear-deploy /tmp/escowear-deploy.sudoers && visudo -cf /tmp/escowear-deploy.sudoers && install -o root -g root -m 0440 /tmp/escowear-deploy.sudoers /etc/sudoers.d/escowear-deploy && visudo -c`, then remove the temporary file.
+5. Check: `sudo -u escowear-deploy sudo -n -l -u ubuntu /usr/local/sbin/escowear-deploy-run prune` succeeds and `... prune extra` is refused.
+
+The first deploy after merging runs `prune` from the checkout that deploy just fast-forwarded, so `scripts/deploy-prune.sh` is present. Until the merge, the wrapper refuses `prune` because the script is missing from the checkout.
+
 ### Least privilege
 
 | Account | Can | Cannot |
 |---|---|---|
 | GitHub gate/deploy jobs | read Actions status (`GITHUB_TOKEN`: `contents: read`, `actions: read`); SSH as `escowear-deploy` (deploy job only, which joins the tailnet as an ephemeral `tag:ci` node that can reach only Beast tcp:22) | write the repository, choose the commands that run on Beast |
 | GitHub publish job | push `kofiarhin/escowear` with `DOCKERHUB_TOKEN` | reach Beast (it holds no SSH secret) |
-| `escowear-deploy` | run `escowear-deploy-run check` or `deploy <sha>` as `ubuntu` | open a shell or TTY, forward ports, use Docker or other sudo, read `/home/ubuntu`, edit its own `authorized_keys` (root-owned) |
+| `escowear-deploy` | run `escowear-deploy-run check`, `deploy <sha>` or `prune` as `ubuntu` | open a shell or TTY, forward ports, use Docker or other sudo, read `/home/ubuntu`, edit its own `authorized_keys` (root-owned) |
 | `ubuntu` (the wrapper) | the existing deploy path (`sudo docker` for the `escowear` Compose project only, via `deploy.sh`) | — unchanged |
 | `beast-agent` | work in `/home/ubuntu/projects/escowear` as before | reach `/home/ubuntu/deploy`, so it cannot change what automation runs |
 
@@ -132,7 +161,7 @@ No ACL on `/home/ubuntu` is needed and none is granted. The wrapper is root-owne
    sudo deploy/beast/automation/install.sh
    ```
 
-   It validates the sudoers file (`visudo`), confirms `sshd -t` passes and that `ForceCommand` applies to `escowear-deploy` but not to `ubuntu`, then reloads `ssh`. It also confirms that sudo allows `check` and `deploy <sha>` and refuses wider commands (`--rollback`, shells, Docker, uppercase or injected SHAs). If any step fails, it reverts everything it changed: the sshd block (reloading `ssh` again if it already had), the sudoers rule, the wrappers, the original `.ssh` directory and the original shell. It restricts the existing key (`restrict,command=...`), makes `authorized_keys` root-owned, and sets the account's shell to `/bin/sh`.
+   It validates the sudoers file (`visudo`), confirms `sshd -t` passes and that `ForceCommand` applies to `escowear-deploy` but not to `ubuntu`, then reloads `ssh`. It also confirms that sudo allows `check`, `deploy <sha>` and `prune` and refuses wider commands (`--rollback`, `prune` with arguments, shells, Docker, uppercase or injected SHAs). If any step fails, it reverts everything it changed: the sshd block (reloading `ssh` again if it already had), the sudoers rule, the wrappers, the original `.ssh` directory and the original shell. It restricts the existing key (`restrict,command=...`), makes `authorized_keys` root-owned, and sets the account's shell to `/bin/sh`.
 
 3. **CI-gate token on Beast.** Create a fine-grained GitHub token for **only** `kofiarhin/escowear-fullstack-app` with **Actions: read**, and save it without echoing it:
 

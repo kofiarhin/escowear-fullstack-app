@@ -46,7 +46,7 @@ Use `sudo docker` on Beast. Inspect current container name, image, and release s
 
 1. Confirm clean Git state, intended commit and repository identity; keep unrelated work.
 2. Review code, tests, locked dependencies, build and image tag; retain the previous working image for rollback.
-3. Check free disk/memory, container health and occupied ports. Do **not** prune Docker caches/volumes or restart other apps.
+3. Check free disk/memory, container health and occupied ports. Do **not** prune Docker caches/volumes or restart other apps by hand (the automatic post-deploy prune, which never touches volumes, is described in `docs/ci-deploy.md`).
 4. Confirm private root `.env` remains mode 600, with the required `ESCOWEAR_MONGO_URI` and `JWT_SECRET`. Never show or copy values into logs or issues.
 5. After owner approves **deployment separately from code changes**, update only Escowear's Compose service using a reviewed fixed image reference. Validate `docker compose ... config --quiet` before applying changes.
 6. Check localhost `/health`, catalogue, product images, public HTTPS, `www` redirect and existing Beast sites; record results.

@@ -202,7 +202,7 @@ jobs:
           ping: ${{ secrets.BEAST_SSH_HOST }}
 
       # Beast derives the image from the SHA (kofiarhin/escowear:<sha>), so the restricted
-      # SSH interface stays "check" | "deploy <sha>".
+      # SSH interface stays "check" | "deploy <sha>" | "prune".
       - name: Run on Beast
         id: beast
         if: github.event_name == 'workflow_dispatch' || steps.recheck.outputs.decision == 'deploy'
@@ -228,6 +228,27 @@ jobs:
             exit "$rc"
           fi
           printf '%s\n' "Beast \`$REQUEST\`: succeeded" >> "$GITHUB_STEP_SUMMARY"
+
+      # Host-wide Docker cleanup (scripts/deploy-prune.sh), only after a real deploy that
+      # succeeded, never on a manual "check". The release is already live, so a prune
+      # problem is only a warning and never fails the deploy (docs/ci-deploy.md).
+      - name: Prune Docker on Beast
+        if: success() && github.event_name == 'workflow_run' && steps.beast.outcome == 'success'
+        continue-on-error: true
+        env:
+          HOST: ${{ secrets.BEAST_SSH_HOST }}
+        run: |
+          rc=0
+          ssh -i ~/.ssh/escowear_deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/beast_known_hosts \
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+            "escowear-deploy@$HOST" prune || rc=$?
+          if [[ $rc -ne 0 ]]; then
+            echo "::warning::Beast refused or failed 'prune' (exit $rc); the deployment itself succeeded. Full log is on Beast."
+            printf '%s\n' "Beast \`prune\`: **warning** (exit $rc); deployment unaffected" >> "$GITHUB_STEP_SUMMARY"
+            exit "$rc"
+          fi
+          printf '%s\n' "Beast \`prune\`: succeeded" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove SSH key
         if: always()

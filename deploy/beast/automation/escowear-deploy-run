@@ -1,10 +1,11 @@
 #!/bin/bash
 # Root-owned sudo target (/usr/local/sbin) that escowear-deploy may run as ubuntu,
-# and only as "check" or "deploy <sha>" (see sudoers.escowear-deploy).
+# and only as "check", "deploy <sha>" or "prune" (see sudoers.escowear-deploy).
 # It deploys only from a private checkout (BASE is ubuntu-only, mode 700, no ACLs)
 # because /home/ubuntu/projects is writable by beast-agent: running code from there
 # as ubuntu would hand it root. It refuses outdated commits, then runs deploy.sh
-# detached so a dropped SSH session cannot interrupt a release halfway. The caller sees only "[deploy]" status lines, because GitHub
+# (for "prune": scripts/deploy-prune.sh, the post-deploy Docker prune) detached so a
+# dropped SSH session cannot interrupt a release halfway. The caller sees only "[deploy]" status lines, because GitHub
 # Actions logs for this public repository are public; the full log stays on Beast.
 set -Eeuo pipefail
 umask 077
@@ -38,9 +39,9 @@ private_base() {
 mode="${1:-}"
 sha=""
 case "$mode" in
-  check) [[ $# -eq 1 ]] || refuse 64 "usage: check | deploy <sha>" ;;
-  deploy) [[ $# -eq 2 && "$2" =~ ^[0-9a-f]{40}$ ]] || refuse 64 "usage: check | deploy <40-hex-sha>"; sha="$2" ;;
-  *) refuse 64 "usage: check | deploy <sha>" ;;
+  check|prune) [[ $# -eq 1 ]] || refuse 64 "usage: check | deploy <sha> | prune" ;;
+  deploy) [[ $# -eq 2 && "$2" =~ ^[0-9a-f]{40}$ ]] || refuse 64 "usage: check | deploy <40-hex-sha> | prune"; sha="$2" ;;
+  *) refuse 64 "usage: check | deploy <sha> | prune" ;;
 esac
 
 private_base || refuse 66 "$BASE must be owned by $RUN_USER, mode 700, without ACLs or writable ancestors"
@@ -62,7 +63,14 @@ remote="$(git rev-parse refs/remotes/origin/master)"
 # deploy.sh is about to run from this checkout, so it must hold only GitHub commits.
 git merge-base --is-ancestor HEAD "$remote" || refuse 66 "local master has commits that are not on GitHub"
 
+script=deploy.sh
 args=(--check)
+if [[ "$mode" == prune ]]; then
+  # Same checks as "check" (no token needed); deploy-prune.sh takes deploy.sh's lock too.
+  script=deploy-prune.sh
+  args=()
+  [[ -f "$REPO/scripts/$script" && ! -L "$REPO/scripts/$script" ]] || refuse 66 "scripts/$script is missing from the checkout"
+fi
 if [[ "$mode" == deploy ]]; then
   [[ "$sha" == "$remote" ]] || refuse 65 "${sha:0:12} is not the current origin/master (${remote:0:12}); outdated commit refused"
   [[ -f "$TOKEN_FILE" && ! -L "$TOKEN_FILE" && -s "$TOKEN_FILE" && "$(stat -c '%U %a' "$TOKEN_FILE")" == "$RUN_USER 600" ]] \
@@ -76,7 +84,7 @@ log="$STATE/logs/$(date -u +%Y%m%dT%H%M%SZ)-$mode${sha:+-${sha:0:12}}.log"
 say "Starting $mode${sha:+ for ${sha:0:12}} (full log on Beast: $log)"
 # Create the log before tail opens it; otherwise tail can start first and miss it.
 : >"$log"
-setsid -w bash "$REPO/scripts/deploy.sh" "${args[@]}" </dev/null >>"$log" 2>&1 &
+setsid -w bash "$REPO/scripts/$script" "${args[@]}" </dev/null >>"$log" 2>&1 &
 pid=$!
 tail -n +1 --pid="$pid" -f "$log" | grep --line-buffered '^\[deploy\]' || true
 rc=0
