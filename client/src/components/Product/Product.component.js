@@ -4,16 +4,17 @@ import {
   formatProductCategory,
   formatProductPrice,
   getAvailabilityLabel,
-  getProductImage,
+  getProductImageProps,
   useFallbackProductImage,
 } from "../../utils/product";
 import WishlistButton from "../WishlistButton/WishlistButton.component";
 
-const Product = ({ data, index }) => {
+const storeImageSizes = "(max-width: 900px) calc(50vw - 25px), (max-width: 1384px) calc(25vw - 35px), 310px";
+
+const Product = ({ data, index, imageSizes = storeImageSizes }) => {
   const { name, color, colors, _id, inStock } = data;
   const colourLabel = Array.isArray(colors) && colors.length ? colors.join(", ") : color;
 
-  const imgUrl = getProductImage(data);
   const imageAlt =
     colourLabel && !name.toLowerCase().includes(colourLabel.toLowerCase())
       ? `${name} in ${colourLabel}`
@@ -26,7 +27,7 @@ const Product = ({ data, index }) => {
       <Link to={`/details/${_id}`} className="product-link">
         <div className="product-image-wrap">
           <img
-            src={imgUrl}
+            {...getProductImageProps(data, { sizes: imageSizes })}
             alt={imageAlt}
             loading="lazy"
             decoding="async"

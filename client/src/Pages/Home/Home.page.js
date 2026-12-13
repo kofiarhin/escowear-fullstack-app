@@ -10,7 +10,7 @@ import useFeaturedSneakers, { FEATURED_LIMIT } from "./useFeaturedSneakers";
 import BrandLogo from "./BrandLogo";
 import useHomepageClassics, { CLASSICS_LIMIT } from "./useHomepageClassics";
 import useLatestReleases, { LATEST_DEFAULT_COUNT } from "./useLatestReleases";
-import { getProductImage } from "../../utils/product";
+import { getProductImageProps, useFallbackProductImage as handleProductImageError } from "../../utils/product";
 
 // The first catalogue page only supplies the Featured "pairs in the catalogue"
 // count; Featured, Classics and Latest Releases each load their own selection.
@@ -26,11 +26,12 @@ const formatCount = (value) => new Intl.NumberFormat("en-GB").format(value);
 const padIndex = (index) => String(index + 1).padStart(2, "0");
 const storeSearchPath = (term) => `/store?search=${encodeURIComponent(term)}`;
 
-const handleClassicImageError = ({ currentTarget: image }) => {
+const handleClassicImageError = (event) => {
+  const image = event.currentTarget;
   if (image.getAttribute("src") === "/images/default.jpg") {
     image.style.visibility = "hidden";
   } else {
-    image.src = "/images/default.jpg";
+    handleProductImageError(event);
   }
 };
 
@@ -64,7 +65,7 @@ const Home = () => {
       ? pagination.total || 0
       : 0;
 
-  const renderProducts = (items, { request, label, className, emptyCopy, skeletons }) => {
+  const renderProducts = (items, { request, label, className, emptyCopy, skeletons, imageSizes }) => {
     if (request.status === "pending" || request.status === "idle") {
       return <ProductSkeletons label={label} className={className} count={skeletons} />;
     }
@@ -93,7 +94,7 @@ const Home = () => {
     return (
       <div className={className}>
         {items.map((product, index) => (
-          <Product data={product} key={product._id} index={index} />
+          <Product data={product} key={product._id} index={index} imageSizes={imageSizes} />
         ))}
       </div>
     );
@@ -143,6 +144,7 @@ const Home = () => {
           request: featured,
           label: "Loading featured sneakers",
           className: "home-featured__grid",
+          imageSizes: "(max-width: 900px) calc(50vw - 25px), (max-width: 1100px) calc(50vw - 41px), (max-width: 1384px) calc(25vw - 30px), 316px",
           skeletons: FEATURED_LIMIT,
           emptyCopy: "No sneakers are available in this edit yet.",
         })}
@@ -191,7 +193,9 @@ const Home = () => {
                     <Link to={storeSearchPath(classic.searchTerm)} className="home-classics__card" aria-labelledby={`classic-${index}`}>
                       <span className="home-classics__image">
                         <img
-                          src={getProductImage(classic.product || {})}
+                          {...getProductImageProps(classic.product, {
+                            sizes: "(max-width: 760px) calc(50vw - 23px), (max-width: 900px) calc(33.33vw - 24px), (max-width: 1384px) calc(33.33vw - 34px), 427px",
+                          })}
                           alt={classic.product?.name || `${classic.title} sneaker`}
                           loading="lazy"
                           decoding="async"
@@ -230,6 +234,7 @@ const Home = () => {
           request: latest,
           label: "Loading latest releases",
           className: "home-latest__grid",
+          imageSizes: "(max-width: 760px) calc(50vw - 22px), (max-width: 900px) calc(25vw - 19px), (max-width: 1384px) calc(25vw - 30px), 316px",
           skeletons: LATEST_DEFAULT_COUNT,
           emptyCopy: "New releases are on the way.",
         })}

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Provider } from "react-redux";
 import { applyMiddleware, createStore } from "redux";
@@ -187,6 +187,31 @@ test("renders imported product details and preserves cart navigation", async () 
       quantity: 1,
     }),
   ]);
+});
+
+test("the detail image placeholder clears on load and resets for another view", async () => {
+  window.history.pushState({}, "", "/details/product-1");
+  const alternate = "https://example.test/nike-air-max-dn8-side.jpg";
+  global.fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({ ...products[0], images: [alternate] }),
+  });
+
+  renderApp();
+
+  const image = await screen.findByRole("img", { name: "Nike Air Max Dn8" });
+  const imageContainer = screen.getByTestId("details-main-image");
+  expect(imageContainer).toHaveClass("is-loading");
+  fireEvent.load(image);
+  expect(imageContainer).not.toHaveClass("is-loading");
+
+  const thumbnails = screen.getByLabelText("Choose product image");
+  await userEvent.click(within(thumbnails).getAllByRole("button")[1]);
+  const nextImage = screen.getByRole("img", { name: "Nike Air Max Dn8" });
+  expect(nextImage).toHaveAttribute("src", alternate);
+  expect(imageContainer).toHaveClass("is-loading");
+  fireEvent.load(nextImage);
+  expect(imageContainer).not.toHaveClass("is-loading");
 });
 
 test("product details heart saves the sneaker and the wishlist route lists it", async () => {

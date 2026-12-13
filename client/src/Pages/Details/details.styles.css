@@ -28,7 +28,7 @@
 }
 
 .details-main-image {
-  aspect-ratio: 1 / 0.9;
+  aspect-ratio: 4288 / 3039;
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--tile);
@@ -40,6 +40,10 @@
   height: 100%;
   mix-blend-mode: var(--image-blend);
   object-fit: contain;
+}
+
+.details-main-image.is-loading {
+  background: #f5f5f5;
 }
 
 .details-thumbnails {

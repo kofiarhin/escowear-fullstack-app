@@ -242,7 +242,6 @@
 .home-featured .product-image-wrap,
 .home-latest .product-image-wrap {
   border-color: transparent;
-  background: var(--tile-soft);
 }
 
 .home-skeleton span,
@@ -254,7 +253,7 @@
 }
 
 .home-skeleton span {
-  aspect-ratio: 1 / 1.04;
+  aspect-ratio: 4288 / 3039;
 }
 
 .home-skeleton i {
@@ -367,7 +366,7 @@
   display: grid;
   aspect-ratio: 4 / 3;
   overflow: hidden;
-  background: var(--tile-feature);
+  background: var(--tile);
 }
 
 .home-classics__image img {

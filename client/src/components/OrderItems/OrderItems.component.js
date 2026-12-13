@@ -1,4 +1,5 @@
 import { formatGBP } from "../../utils/money";
+import { getProductImageProps, useFallbackProductImage } from "../../utils/product";
 import "./orderItems.styles.css";
 
 // Read-only list of an order's item snapshots with the indicative GBP subtotal.
@@ -7,7 +8,13 @@ const OrderItems = ({ order }) => (
     <ul>
       {order.items.map((item, index) => (
         <li key={`${item.productId || index}:${item.size}`}>
-          {item.image && <img src={item.image} alt="" />}
+          {item.image && (
+            <img
+              {...getProductImageProps(item.image, { sizes: "64px" })}
+              alt=""
+              onError={useFallbackProductImage}
+            />
+          )}
           <div>
             <p className="order-items-name">{item.name}</p>
             <p>

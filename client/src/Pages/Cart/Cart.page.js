@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { getProductImage, useFallbackProductImage } from "../../utils/product";
+import { getProductImageProps, useFallbackProductImage } from "../../utils/product";
 import { readCart, saveCart, cartSubtotal, MAX_CART_QUANTITY } from "../../utils/cart";
 import "./cart.styles.css";
 
@@ -45,7 +45,7 @@ const Cart = () => {
             return (
               <li className="cart-item" key={item.productId + ":" + item.size}>
                 <div className="cart-item-media">
-                  <img src={getProductImage(item)} alt={item.name} onError={useFallbackProductImage} />
+                  <img {...getProductImageProps(item, { sizes: "(max-width: 600px) 94px, 130px" })} alt={item.name} onError={useFallbackProductImage} />
                 </div>
                 <div className="cart-item-info">
                   <h2>{item.name}</h2>
