@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { logoutUser } from "../../redux/actions/user.action";
 import { readCart, saveCart, cartSubtotal } from "../../utils/cart";
-import { getProductImage, useFallbackProductImage } from "../../utils/product";
+import { getProductImageProps, useFallbackProductImage } from "../../utils/product";
 import { formatGBP } from "../../utils/money";
 import { apiRequest, authHeader, NetworkError } from "../../utils/api";
 import { saveOrderAccess, saveProofAccess } from "../../utils/orderAccess";
@@ -451,7 +451,7 @@ const Checkout = () => {
               const unit = Math.round(item.price * 100);
               return (
                 <li key={`${item.productId}:${item.size}`} className={itemErrors[index] ? "has-error" : ""}>
-                  <img src={getProductImage(item)} alt="" onError={useFallbackProductImage} />
+                  <img {...getProductImageProps(item, { sizes: "56px" })} alt="" onError={useFallbackProductImage} />
                   <div>
                     <p className="checkout-summary-name">{item.name}</p>
                     <p>

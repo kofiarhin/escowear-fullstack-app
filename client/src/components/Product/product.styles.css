@@ -23,7 +23,7 @@
 
 .product-image-wrap {
   position: relative;
-  aspect-ratio: 1 / 1.04;
+  aspect-ratio: 4288 / 3039;
   overflow: hidden;
   border: 1px solid var(--border-soft);
   background: var(--tile);
@@ -35,11 +35,6 @@
   height: 100%;
   mix-blend-mode: var(--image-blend);
   object-fit: contain;
-  transition: transform 650ms var(--ease-out);
-}
-
-.product:hover img {
-  transform: scale(1.055) rotate(-2deg);
 }
 
 .product-view {

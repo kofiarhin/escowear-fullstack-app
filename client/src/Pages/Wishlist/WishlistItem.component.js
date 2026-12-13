@@ -6,7 +6,7 @@ import {
   formatProductPrice,
   formatProductSize,
   getAvailabilityLabel,
-  getProductImage,
+  getProductImageProps,
   useFallbackProductImage,
 } from "../../utils/product";
 
@@ -93,7 +93,7 @@ const ReadyItem = ({ product, onRemove }) => {
   return (
     <li className="wishlist-item" aria-labelledby={titleId}>
       <div className="wishlist-item-media">
-        <img src={getProductImage(product)} alt={product.name} loading="lazy" onError={useFallbackProductImage} />
+        <img {...getProductImageProps(product, { sizes: "(max-width: 600px) 96px, 140px" })} alt={product.name} loading="lazy" onError={useFallbackProductImage} />
       </div>
       <div className="wishlist-item-body">
         <p className="wishlist-item-category">{formatProductCategory(product)}</p>

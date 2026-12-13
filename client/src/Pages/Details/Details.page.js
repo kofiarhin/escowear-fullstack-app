@@ -6,6 +6,7 @@ import {
   formatProductSize,
   getAvailabilityLabel,
   getProductImage,
+  getProductImageProps,
   useFallbackProductImage,
 } from "../../utils/product";
 import "./details.styles.css";
@@ -17,6 +18,7 @@ const Details = () => {
   const [status, setStatus] = useState("loading");
   const [error, setError] = useState("");
   const [selectedImage, setSelectedImage] = useState("");
+  const [imageLoaded, setImageLoaded] = useState(false);
   const [selectedSize, setSelectedSize] = useState("");
   const [quantity, setQuantity] = useState(1);
   const { id } = useParams();
@@ -39,6 +41,7 @@ const Details = () => {
         setProduct(data);
         setSelectedSize("");
         setQuantity(1);
+        setImageLoaded(false);
         setSelectedImage(getProductImage(data));
         setStatus("success");
       })
@@ -94,10 +97,18 @@ const Details = () => {
 
       <div className="details-layout">
         <section className="details-media" aria-label="Product images">
-          <div className="details-main-image">
+          <div
+            className={imageLoaded ? "details-main-image" : "details-main-image is-loading"}
+            data-testid="details-main-image"
+          >
             <img
-              src={selectedImage || getProductImage(product)}
+              key={selectedImage}
+              {...getProductImageProps(selectedImage || product, {
+                sizes: "(max-width: 900px) calc(100vw - 34px), 823px",
+                defaultWidth: 1800,
+              })}
               alt={product.name}
+              onLoad={() => setImageLoaded(true)}
               onError={useFallbackProductImage}
             />
           </div>
@@ -109,10 +120,20 @@ const Details = () => {
                   className={selectedImage === image ? "is-active" : ""}
                   aria-label={`View ${product.name}`}
                   aria-pressed={selectedImage === image}
-                  onClick={() => setSelectedImage(image)}
+                  onClick={() => {
+                    if (image === selectedImage) return;
+                    setImageLoaded(false);
+                    setSelectedImage(image);
+                  }}
                   key={image}
                 >
-                  <img src={image} alt="" onError={useFallbackProductImage} />
+                  <img
+                    {...getProductImageProps(image, {
+                      sizes: "(max-width: 520px) calc(25vw - 18px), (max-width: 900px) calc(20vw - 16px), 155px",
+                    })}
+                    alt=""
+                    onError={useFallbackProductImage}
+                  />
                 </button>
               ))}
             </div>

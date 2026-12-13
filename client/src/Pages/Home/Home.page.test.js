@@ -310,6 +310,28 @@ test("a card without a cover image uses the default image, then hides a broken d
   expect(dunk).toHaveAttribute("src", "/images/default.jpg");
 });
 
+test("a Classics image retries its stored Amplience URL before the default", async () => {
+  const storedUrl = "https://i8.amplience.net/i/jd/dunk?w=1200&h=850";
+  const classics = {
+    ...defaultClassics,
+    items: defaultClassics.items.map((item) =>
+      item.title === "Dunk" ? { ...item, product: { ...item.product, image: storedUrl } } : item
+    ),
+  };
+  global.fetch = jest.fn(respond(catalogue, { classics }));
+  renderHome();
+
+  const image = await screen.findByRole("img", { name: "Dunk catalogue pair" });
+  expect(image).toHaveAttribute("srcset");
+  fireEvent.error(image);
+  expect(image).toHaveAttribute("src", storedUrl);
+  expect(image).not.toHaveAttribute("srcset");
+  fireEvent.error(image);
+  expect(image).toHaveAttribute("src", "/images/default.jpg");
+  fireEvent.error(image);
+  expect(image).not.toBeVisible();
+});
+
 test("aborts the Classics request on unmount", async () => {
   let resolveClassics;
   global.fetch = jest.fn(respond(catalogue, { classicsResponse: () => new Promise((resolve) => { resolveClassics = resolve; }) }));

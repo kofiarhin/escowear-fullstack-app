@@ -17,11 +17,11 @@
   --surface-header: rgba(255, 255, 255, 0.96);
   --input-bg: #ffffff;
 
-  /* Product image tiles; multiply hides white cut-out backgrounds on light tiles */
-  --tile: #f0f0ee;
+  /* White product image tiles match supplier backgrounds with normal blending. */
+  --tile: #fff;
   --tile-soft: #f1f1ef;
   --tile-feature: #f5f5f3;
-  --image-blend: multiply;
+  --image-blend: normal;
   --skeleton-base: #e5e5e5;
   --skeleton-highlight: #f2f2f2;
 
@@ -85,14 +85,11 @@
   --surface-header: rgba(0, 0, 0, 0.96);
   --input-bg: #000000;
 
-  /* Product photos are white-background cut-outs, so dark mode keeps soft
-     light tiles (dimmed slightly) and the same multiply blend as light mode.
-     A dark tile would show white rectangles, and multiply on it would black
-     the image out. */
-  --tile: #e2e2e0;
+  /* Dark mode also uses white product image tiles and normal blending. */
+  --tile: #fff;
   --tile-soft: #e2e2e0;
   --tile-feature: #e6e6e4;
-  --image-blend: multiply;
+  --image-blend: normal;
   --skeleton-base: #1f1f1f;
   --skeleton-highlight: #2a2a2a;
 
