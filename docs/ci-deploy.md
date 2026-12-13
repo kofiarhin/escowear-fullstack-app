@@ -106,7 +106,7 @@ The deploy that merges this change still runs the previous `deploy.sh` (see *Fir
 
 | Account | Can | Cannot |
 |---|---|---|
-| GitHub gate/deploy jobs | read Actions status (`GITHUB_TOKEN`: `contents: read`, `actions: read`); SSH as `escowear-deploy` (deploy job only) | write the repository, choose the commands that run on Beast |
+| GitHub gate/deploy jobs | read Actions status (`GITHUB_TOKEN`: `contents: read`, `actions: read`); SSH as `escowear-deploy` (deploy job only, which joins the tailnet as an ephemeral `tag:ci` node that can reach only Beast tcp:22) | write the repository, choose the commands that run on Beast |
 | GitHub publish job | push `kofiarhin/escowear` with `DOCKERHUB_TOKEN` | reach Beast (it holds no SSH secret) |
 | `escowear-deploy` | run `escowear-deploy-run check` or `deploy <sha>` as `ubuntu` | open a shell or TTY, forward ports, use Docker or other sudo, read `/home/ubuntu`, edit its own `authorized_keys` (root-owned) |
 | `ubuntu` (the wrapper) | the existing deploy path (`sudo docker` for the `escowear` Compose project only, via `deploy.sh`) | — unchanged |
@@ -145,17 +145,38 @@ No ACL on `/home/ubuntu` is needed and none is granted. The wrapper is root-owne
    ```bash
    R=kofiarhin/escowear-fullstack-app
    gh secret set BEAST_SSH_PRIVATE_KEY --env production -R $R < ~/.ssh/escowear_deploy
-   gh secret set BEAST_SSH_HOST --env production -R $R --body 51.68.196.59
+   gh secret set BEAST_SSH_HOST --env production -R $R --body 100.104.201.112
    # Pin Beast's real host key (taken from the server itself, not ssh-keyscan):
-   printf '51.68.196.59 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" \
+   printf '100.104.201.112 %s\n' "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" \
      | gh secret set BEAST_SSH_KNOWN_HOSTS --env production -R $R
+   # Tailscale OAuth client (see below); gh prompts for each value without echoing it:
+   gh secret set TS_OAUTH_CLIENT_ID --env production -R $R
+   gh secret set TS_OAUTH_SECRET --env production -R $R
    ```
+
+   `BEAST_SSH_HOST` is Beast's Tailscale IP: the deploy job reaches Beast only over the tailnet, using the Tailscale OAuth client in `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET`.
 
    After the upload, delete the private key from Beast: `shred -u ~/.ssh/escowear_deploy`. GitHub then holds the only copy. To rotate the key, generate a new key pair, replace the key in `authorized_keys`, rerun `install.sh` and reset `BEAST_SSH_PRIVATE_KEY`.
 
 5. **Read-only test.** Run **Actions → Deploy → Run workflow** on `master`. Manual runs only send `check`, which runs the read-only `deploy.sh --check` preflight on Beast and never deploys.
 
 6. **Activate.** Set the repository variable `ESCOWEAR_AUTO_DEPLOY` to `true`. Until then, every automatic Deploy run is skipped.
+
+### Tailscale (deploy job network path)
+
+Beast's firewall allows SSH only over Tailscale; public port 22 stays closed. Before **Run on Beast**, the deploy job joins the tailnet with `tailscale/github-action` as an ephemeral node, which the action logs out at the end of the job. The publish job never joins the tailnet.
+
+- In the Tailscale admin console, create an OAuth client with the **Auth Keys (write)** scope, limited to the tag `tag:ci`. Store its ID and secret as `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` (step 4).
+- In the tailnet policy, let admins own `tag:ci` and allow it to reach only Beast's SSH port:
+
+  ```json
+  "tagOwners": { "tag:ci": ["autogroup:admin"] },
+  "grants": [
+    { "src": ["tag:ci"], "dst": ["100.104.201.112"], "ip": ["tcp:22"] }
+  ]
+  ```
+
+  With legacy ACLs, the equivalent rule is `{ "action": "accept", "src": ["tag:ci"], "dst": ["100.104.201.112:22"] }`.
 
 ### Turn off or roll back
 

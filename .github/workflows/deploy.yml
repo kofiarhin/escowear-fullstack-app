@@ -189,6 +189,18 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: node scripts/deploy-gate.cjs "$GITHUB_REPOSITORY" "$SHA"
 
+      # Beast allows SSH only over Tailscale. Joins the tailnet as an ephemeral tag:ci node;
+      # the ACL allows tag:ci -> Beast tcp:22 only. The action's post step logs the node out.
+      # TS_OAUTH_CLIENT_ID and TS_OAUTH_SECRET live in the production environment.
+      - name: Connect to Tailscale
+        if: github.event_name == 'workflow_dispatch' || steps.recheck.outputs.decision == 'deploy'
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          ping: ${{ secrets.BEAST_SSH_HOST }}
+
       # Beast derives the image from the SHA (kofiarhin/escowear:<sha>), so the restricted
       # SSH interface stays "check" | "deploy <sha>".
       - name: Run on Beast
