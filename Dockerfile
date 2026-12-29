@@ -19,7 +19,7 @@ ENV CI=true
 ENV NODE_OPTIONS=--max-old-space-size=1536
 RUN npm run build
 
-FROM node:20-bookworm-slim
+FROM node:20-bookworm-slim AS backend-verify
 ENV NODE_ENV=production
 # The server refuses to start if its runtime policy status differs from the site build's.
 ARG REACT_APP_POLICIES_STATUS=hidden
@@ -31,7 +31,6 @@ COPY server/ ./server/
 COPY client/scripts/check-policies.cjs ./client/scripts/check-policies.cjs
 COPY client/src/policies/review.json ./client/src/policies/review.json
 COPY client/src/constants/productColors.json ./client/src/constants/productColors.json
-COPY --from=frontend /app/client/build ./client/build
 # COPY keeps host file modes, and Beast builds from an owner-only checkout (600/700).
 # COPY --chmod proved unreliable for single files under BuildKit, so normalise in a
 # RUN: root-owned, world-readable, not writable by the node user.
@@ -41,3 +40,10 @@ RUN mkdir -p /app/data/payment-proofs && chown -R node:node /app/data && chmod 7
 USER node
 EXPOSE 5000
 CMD ["node", "server/server.js"]
+
+# Only the published production image needs the compiled frontend assets.
+FROM backend-verify AS production
+USER root
+COPY --from=frontend /app/client/build ./client/build
+RUN chmod -R u=rwX,go=rX /app/client/build
+USER node

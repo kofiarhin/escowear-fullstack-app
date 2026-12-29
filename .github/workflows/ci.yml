@@ -28,11 +28,23 @@ jobs:
         run: chmod -R go-rwx .
       - name: Frontend lint and tests (production Docker stage)
         run: docker build --target frontend-test -t escowear:ci-frontend-test .
-      - name: Production Docker build
-        run: docker build -t escowear:ci-production .
+      # Run backend tests on the shared runtime stage without compiling the SPA.
+      - name: Backend verification image
+        run: docker build --target backend-verify -t escowear:ci-backend .
       - name: Backend tests (isolated, no network)
-        run: docker run --rm --network none --entrypoint sh escowear:ci-production -c 'node --test server/tests/*.test.js'
-      - name: Runtime files readable, not writable, by the app user
+        run: docker run --rm --network none --entrypoint sh escowear:ci-backend -c 'node --test server/tests/*.test.js'
+      - name: Backend runtime files readable, not writable, by the app user
+        run: |
+          source scripts/deploy.conf
+          docker run --rm --network none --entrypoint sh escowear:ci-backend -c "$DEPLOY_PERMISSION_CHECK_COMMAND"
+      # PRs still validate the full Docker build. When auto-deploy is disabled,
+      # master pushes must also validate it because no release build will follow.
+      # Otherwise Deploy publishes and tests the exact production image once.
+      - name: Production Docker build
+        if: github.event_name != 'push' || vars.ESCOWEAR_AUTO_DEPLOY != 'true'
+        run: docker build -t escowear:ci-production .
+      - name: Production runtime files readable, not writable, by the app user
+        if: github.event_name != 'push' || vars.ESCOWEAR_AUTO_DEPLOY != 'true'
         run: |
           source scripts/deploy.conf
           docker run --rm --network none --entrypoint sh escowear:ci-production -c "$DEPLOY_PERMISSION_CHECK_COMMAND"
