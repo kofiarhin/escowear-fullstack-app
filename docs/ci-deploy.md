@@ -2,7 +2,7 @@
 
 The deployment CI guard is implemented in Node.js (no Python required).
 
-GitHub Actions runs `CI / verify` and `CSS lint / css-lint` on every pull request and push to `master`. `CI / verify` runs the same Docker frontend test/lint stage, production build and isolated backend tests required by the release flow. CI uses no production database, mail settings or secrets.
+GitHub Actions runs `CI / verify` and `CSS lint / css-lint` on every pull request and push to `master`. `CI / verify` runs Docker frontend tests/lint and isolated backend tests. Pull requests and master pushes with auto-deploy disabled also build the full production image. On master pushes with auto-deploy enabled, CI builds the shared backend verification target instead: the Deploy publish job builds and verifies the full release image once after CI and CSS lint pass. CI uses no production database, mail settings or secrets.
 
 ## Protect master
 
