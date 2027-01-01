@@ -21,6 +21,9 @@ const userSchema = new mongoose.Schema(
     // reset an account. These fields are hidden from normal queries.
     passwordResetToken: { type: String, select: false },
     passwordResetExpires: { type: Date, select: false },
+    // Bounds reset email per account (see passwordResetService).
+    passwordResetRequestedAt: { type: Date },
+    passwordResetSends: { type: [Date], default: undefined },
     // Every issued JWT carries this value. Incrementing it persistently makes
     // all prior customer and admin sessions invalid after a password reset.
     sessionVersion: { type: Number, default: 0, min: 0 },

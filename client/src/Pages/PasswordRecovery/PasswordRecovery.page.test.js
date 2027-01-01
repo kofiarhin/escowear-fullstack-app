@@ -33,6 +33,19 @@ test("forgot password submits an email and always shows the generic confirmation
   expect(global.fetch).toHaveBeenCalledWith("/api/users/forgot-password", expect.objectContaining({ method: "POST", body: JSON.stringify({ email: "ama@example.test" }) }));
 });
 
+test("the confirmation tells a customer what to do when no new email arrives", async () => {
+  global.fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+  renderPage("/forgot-password", <ForgotPassword />);
+
+  await userEvent.type(screen.getByLabelText("Email"), "ama@example.test");
+  await userEvent.click(screen.getByRole("button", { name: "Send reset link" }));
+
+  const status = await screen.findByText(/check your email for password reset instructions/i);
+  expect(status).toHaveAttribute("role", "status");
+  expect(status).toHaveTextContent(/spam folder/i);
+  expect(status).toHaveTextContent(/a few minutes ago.*use that email/i);
+});
+
 test("forgot password surfaces a proxied backend failure instead of a success message", async () => {
   global.fetch.mockResolvedValue({ ok: false, json: async () => ({ error: "Too many password reset requests. Please wait and try again." }) });
   renderPage("/forgot-password", <ForgotPassword />);

@@ -3,7 +3,8 @@ const User = require("../Models/User.model");
 const RateLimit = require("../Models/RateLimit.model");
 const EmailOutbox = require("../Models/EmailOutbox.model");
 const { createUsersController } = require("../controllers/usersController");
-const { createPersistentRateLimiter } = require("../middlewares/persistentRateLimit");
+const { clientNetwork, createPersistentRateLimiter } = require("../middlewares/persistentRateLimit");
+const { createAccountMailBudget } = require("../services/accountMailBudget");
 const { createPasswordResetService } = require("../services/passwordResetService");
 const { createEmailVerificationService } = require("../services/emailVerificationService");
 
@@ -31,6 +32,7 @@ const createUsersRouter = (deps = {}) => {
       randomBytes: deps.randomBytes,
       now: deps.now,
       logger: deps.logger,
+      mailBudget: createAccountMailBudget({ RateLimit: RateLimitModel, now: deps.now }),
     });
   const controller = createUsersController({ UserModel, passwordResetService, verificationService, logger: deps.logger });
   const { createUser, forgotPassword, loginUser, resetPassword } = controller;
@@ -40,31 +42,27 @@ const createUsersRouter = (deps = {}) => {
   // Brute-force protection for sign-in (most important for the admin account).
   // req.ip is derived by Express using server.js's restricted trust-proxy
   // setting; this never parses an arbitrary X-Forwarded-For header itself.
-  const loginPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 20, keyFn: (req) => `login:ip:${req.ip}`, message: "Too many sign-in attempts. Please wait and try again." });
+  const ipKey = (prefix) => (req) => `${prefix}:ip:${clientNetwork(req.ip)}`;
+  const loginPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 20, keyFn: ipKey("login"), message: "Too many sign-in attempts. Please wait and try again." });
   const loginPerEmail = persistentLimiter({
     windowMs: fifteenMinutes,
     max: 8,
     keyFn: emailKey("login"),
     message: "Too many sign-in attempts for this account. Please wait and try again.",
   });
-  const registerPerIp = persistentLimiter({ windowMs: 60 * 60 * 1000, max: 10, keyFn: (req) => `register:ip:${req.ip}`, message: "Too many sign-ups from this connection. Please try again later." });
-  const forgotPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 10, keyFn: (req) => `forgot-password:ip:${req.ip}`, message: "Too many password reset requests. Please wait and try again." });
-  const forgotPerEmail = persistentLimiter({
-    windowMs: 30 * 60 * 1000,
-    max: 3,
-    keyFn: emailKey("password-reset"),
-    message: "Too many password reset requests for this account. Please wait and try again.",
-  });
-  // Resend/correction limits per account (3 per 24h, 60s cooldown) are enforced
-  // by the verification service; these only stop request floods.
-  const verificationPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 30, keyFn: (req) => `email-verification:ip:${req.ip}`, message: "Too many requests. Please wait and try again." });
-  const verifyLinkPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 20, keyFn: (req) => `verify-email:ip:${req.ip}`, message: "Too many verification attempts. Please wait and try again." });
-  const resetPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 20, keyFn: (req) => `reset-password:ip:${req.ip}`, message: "Too many password reset attempts. Please wait and try again." });
+  const registerPerIp = persistentLimiter({ windowMs: 60 * 60 * 1000, max: 10, keyFn: ipKey("register"), message: "Too many sign-ups from this connection. Please try again later." });
+  const forgotPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 10, keyFn: ipKey("forgot-password"), message: "Too many password reset requests. Please wait and try again." });
+  // Resend/correction limits per account (3 per 24h, 60s cooldown) and per-mailbox
+  // and sign-up budgets are enforced by the verification service; reset email is
+  // bounded per account by the reset service. These only stop request floods.
+  const verificationPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 30, keyFn: ipKey("email-verification"), message: "Too many requests. Please wait and try again." });
+  const verifyLinkPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 20, keyFn: ipKey("verify-email"), message: "Too many verification attempts. Please wait and try again." });
+  const resetPerIp = persistentLimiter({ windowMs: fifteenMinutes, max: 20, keyFn: ipKey("reset-password"), message: "Too many password reset attempts. Please wait and try again." });
 
   const router = Router();
   router.post("/register", registerPerIp, createUser);
   router.post("/login", loginPerIp, loginPerEmail, loginUser);
-  router.post("/forgot-password", forgotPerIp, forgotPerEmail, forgotPassword);
+  router.post("/forgot-password", forgotPerIp, forgotPassword);
   router.post("/reset-password", resetPerIp, resetPassword);
   router.post("/verify-email", verifyLinkPerIp, controller.verifyEmail);
   router.get("/verification", verificationPerIp, controller.verificationStatus);
