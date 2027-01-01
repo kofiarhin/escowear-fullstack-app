@@ -1,6 +1,7 @@
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { createTransportFromEnv, safeSmtpFailureDiagnostic } = require("../emails/transports");
+const { verificationState } = require("./verificationState");
 
 const RESET_TTL_MS = 30 * 60 * 1000;
 const PASSWORD_MIN = 10;
@@ -8,6 +9,18 @@ const PASSWORD_MAX = 128;
 const GENERIC_RESET_MESSAGE = "If an account matches that email address, we have sent password reset instructions.";
 const INVALID_RESET_MESSAGE = "This password reset link is invalid or has expired.";
 const DEVELOPMENT_PUBLIC_URL = "http://localhost:3000";
+
+// Reset email is bounded per account, not refused per requester, so nobody can
+// use up another customer's recovery (#68): a repeat inside the cooldown keeps
+// the link already sent, and even under constant requests a new link is
+// available as soon as the previous one has expired.
+const RESET_MAIL = Object.freeze({
+  cooldownMs: 5 * 60 * 1000,
+  // After this many emails in the window, the cooldown grows to one link lifetime.
+  burst: 5,
+  windowMs: 24 * 60 * 60 * 1000,
+  sustainedCooldownMs: RESET_TTL_MS,
+});
 
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const normalizeEmail = (value) => (typeof value === "string" && value.trim() ? value.trim().toLowerCase() : null);
@@ -49,18 +62,22 @@ const createPasswordResetService = ({
   now = () => new Date(),
   logger = console,
 } = {}) => {
-  const requestReset = async ({ email }) => {
-    const normalizedEmail = normalizeEmail(email);
-    if (!normalizedEmail) return { message: GENERIC_RESET_MESSAGE };
+  // Takes the account's next send slot and stores the new token in one atomic
+  // update, so concurrent requests on any instance send at most one email.
+  // Returns the earlier sends, or null while the account is cooling down.
+  const claimSend = async (user, time, token) => {
+    const recent = (user.passwordResetSends || []).map((sent) => new Date(sent)).filter((sent) => time - sent < RESET_MAIL.windowMs);
+    const last = user.passwordResetRequestedAt ? new Date(user.passwordResetRequestedAt) : null;
+    const cooldownMs = recent.length >= RESET_MAIL.burst ? RESET_MAIL.sustainedCooldownMs : RESET_MAIL.cooldownMs;
+    if (last && time - last < cooldownMs) return null;
+    const claimed = await User.updateOne(
+      { _id: user._id, passwordResetRequestedAt: last || { $exists: false } },
+      { $set: { ...token, passwordResetRequestedAt: time, passwordResetSends: [...recent, time] } }
+    );
+    return claimed.matchedCount ? recent : null;
+  };
 
-    const user = await User.findOne({ email: normalizedEmail });
-    if (!user) return { message: GENERIC_RESET_MESSAGE };
-
-    const token = randomBytes(32).toString("hex");
-    const tokenHash = sha256(token);
-    const expiresAt = new Date(now().getTime() + RESET_TTL_MS);
-    await User.updateOne({ _id: user._id }, { $set: { passwordResetToken: tokenHash, passwordResetExpires: expiresAt } });
-
+  const deliver = async ({ user, token, tokenHash, expiresAt, recent }) => {
     let transport;
     try {
       // Resolve the origin when handling the request so it cannot be captured
@@ -75,18 +92,39 @@ const createPasswordResetService = ({
         idempotencyKey: `password-reset:${user._id}:${expiresAt.getTime()}`,
       });
     } catch (error) {
-      // Do not retain a credential the customer did not receive. Matching the
-      // hash keeps a newer concurrent request from being cleared accidentally.
+      // Do not retain a credential the customer did not receive, and let them
+      // try again at once. Matching the hash keeps a newer request's token.
       await User.updateOne(
         { _id: user._id, passwordResetToken: tokenHash },
-        { $unset: { passwordResetToken: 1, passwordResetExpires: 1 } }
+        { $set: { passwordResetSends: recent }, $unset: { passwordResetToken: 1, passwordResetExpires: 1, passwordResetRequestedAt: 1 } }
       );
       // Tokens, passwords, addresses and provider responses are never logged.
       logger.warn(`Password reset email could not be sent (${safeSmtpFailureDiagnostic(error)})`);
     } finally {
       if (transport?.close) transport.close();
     }
-    return { message: GENERIC_RESET_MESSAGE };
+  };
+
+  const requestReset = async ({ email }) => {
+    const accepted = { message: GENERIC_RESET_MESSAGE };
+    const normalizedEmail = normalizeEmail(email);
+    if (!normalizedEmail) return accepted;
+
+    const user = await User.findOne({ email: normalizedEmail });
+    const time = now();
+    // Blocked and expired accounts cannot sign in, so a link would be useless.
+    if (!user || user.blocked || verificationState(user, time) === "expired") return accepted;
+
+    const token = randomBytes(32).toString("hex");
+    const tokenHash = sha256(token);
+    const expiresAt = new Date(time.getTime() + RESET_TTL_MS);
+    const recent = await claimSend(user, time, { passwordResetToken: tokenHash, passwordResetExpires: expiresAt });
+    if (!recent) return accepted;
+
+    // Not awaited: waiting on the mail server would reveal, by response time,
+    // which addresses have accounts.
+    deliver({ user, token, tokenHash, expiresAt, recent }).catch((error) => logger.warn(`Password reset cleanup failed (${error.name})`));
+    return accepted;
   };
 
   const resetPassword = async ({ token, password }) => {
@@ -103,7 +141,8 @@ const createPasswordResetService = ({
       {
         $set: { password: passwordHash },
         $inc: { sessionVersion: 1 },
-        $unset: { passwordResetToken: 1, passwordResetExpires: 1 },
+        // Only the mailbox owner can get here, so the next request need not wait.
+        $unset: { passwordResetToken: 1, passwordResetExpires: 1, passwordResetRequestedAt: 1 },
       },
       { new: true }
     );

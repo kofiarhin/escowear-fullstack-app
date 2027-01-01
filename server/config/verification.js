@@ -19,6 +19,17 @@ const VERIFICATION = Object.freeze({
   pendingTokenTtlSeconds: 60 * 60,
 });
 
+// Bounds on verification email, shared by every app instance (#68).
+const ACCOUNT_MAIL = Object.freeze({
+  // Sign-ups, resends and corrections sent to one mailbox, across all accounts.
+  recipientMax: 5,
+  recipientWindowMs: DAY_MS,
+  // New accounts across all visitors; a backstop for sign-ups spread over many
+  // addresses. Existing accounts and guest checkout are not counted.
+  signupMax: 20,
+  signupWindowMs: HOUR_MS,
+});
+
 const GUEST_EMAIL_CODE = Object.freeze({
   ttlMs: 10 * 60 * 1000,
   maxAttempts: 5,
@@ -32,4 +43,4 @@ const getLifecycleConfig = (env = process.env) => ({
   dryRun: env.ESCOWEAR_ACCOUNT_CLEANUP_DRY_RUN === "true",
 });
 
-module.exports = { DAY_MS, GUEST_EMAIL_CODE, HOUR_MS, VERIFICATION, getLifecycleConfig };
+module.exports = { ACCOUNT_MAIL, DAY_MS, GUEST_EMAIL_CODE, HOUR_MS, VERIFICATION, getLifecycleConfig };

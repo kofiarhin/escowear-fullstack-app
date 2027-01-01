@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import "./passwordRecovery.styles.css";
 
-const GENERIC_MESSAGE = "Check your email for password reset instructions. If an account matches that address, we will send a link shortly.";
+const GENERIC_MESSAGE = "Check your email for password reset instructions. If an account matches that address, we will send a link shortly. Check your spam folder too. If you asked for a link a few minutes ago, use that email.";
 
 const ForgotPassword = () => {
   const [email, setEmail] = useState("");

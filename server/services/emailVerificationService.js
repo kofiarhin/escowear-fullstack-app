@@ -4,6 +4,7 @@ const { Types } = require("mongoose");
 const { enqueueEmail, isDuplicateKey } = require("./emailOutbox");
 const { PASSWORD_MAX, PASSWORD_MIN, resetBaseUrlFor, sha256 } = require("./passwordResetService");
 const { VERIFICATION } = require("../config/verification");
+const { verificationState } = require("./verificationState");
 
 // Registration, email verification, resend and email correction for accounts
 // created after IDE-152. Existing accounts (no verificationRequired) are never
@@ -28,14 +29,6 @@ const EXPIRED_MESSAGE = "This account was not verified in time and has expired. 
 
 const normalizeEmail = (value) => (typeof value === "string" ? value.trim().toLowerCase() : "");
 const emailError = (email) => (!email || email.length > 254 || !EMAIL.test(email) ? "Enter a valid email address" : null);
-
-// "not_required" = existing account; "expired" applies even before cleanup runs.
-const verificationState = (user, now = new Date()) => {
-  if (!user?.verificationRequired) return "not_required";
-  if (user.emailVerifiedAt) return "verified";
-  if (user.verificationExpiredAt || (user.verificationDeadline && new Date(user.verificationDeadline) <= now)) return "expired";
-  return "pending";
-};
 
 // Every query that may act on an unverified account repeats these conditions,
 // so a verified, existing or admin account can never match.
@@ -71,6 +64,7 @@ const createEmailVerificationService = ({
   secret,
   randomBytes = crypto.randomBytes,
   now = () => new Date(),
+  mailBudget,
   logger = console,
 }) => {
   const jwtSecret = () => secret || process.env.JWT_SECRET;
@@ -80,6 +74,24 @@ const createEmailVerificationService = ({
     const parsed = new URL(base);
     if (!/^https?:$/.test(parsed.protocol)) throw new Error("Invalid public application URL");
     return `${base}/verify-email?token=${encodeURIComponent(token)}`;
+  };
+
+  // Throws when a mail budget refuses, or cannot be checked (fail closed). The
+  // admin and cleanup paths are built without budgets and are never refused.
+  const reserveMail = async (reserve) => {
+    if (!mailBudget) return { release: async () => {} };
+    let reservation;
+    try {
+      reservation = await reserve(mailBudget);
+    } catch (error) {
+      logger.error(`Mail budget unavailable: ${error.message}`);
+      throw new VerificationError(503, "RATE_LIMIT_UNAVAILABLE", "Request protection is temporarily unavailable. Please try again.");
+    }
+    if (!reservation.allowed) {
+      const { retryAfterSeconds } = reservation;
+      throw new VerificationError(429, "RATE_LIMITED", "We cannot send a verification email right now. Please try again later.", { retryAfterSeconds });
+    }
+    return reservation;
   };
 
   // A link never outlives the account deadline.
@@ -150,18 +162,28 @@ const createEmailVerificationService = ({
     };
 
     const emailInUse = () => new VerificationError(400, "EMAIL_IN_USE", "Email already in use", { fields: { email: "Email already in use" } });
+    const createReplacingExpired = async () => {
+      try {
+        return await createUser(data);
+      } catch (error) {
+        if (!isDuplicateKey(error)) throw error;
+        if (!(await removeExpiredHolder(input.email, time))) throw emailInUse();
+        try {
+          return await createUser(data);
+        } catch (retryError) {
+          if (isDuplicateKey(retryError)) throw emailInUse();
+          throw retryError;
+        }
+      }
+    };
+
+    const reservation = await reserveMail((budget) => budget.reserveSignup(input.email));
     let user;
     try {
-      user = await createUser(data);
+      user = await createReplacingExpired();
     } catch (error) {
-      if (!isDuplicateKey(error)) throw error;
-      if (!(await removeExpiredHolder(input.email, time))) throw emailInUse();
-      try {
-        user = await createUser(data);
-      } catch (retryError) {
-        if (isDuplicateKey(retryError)) throw emailInUse();
-        throw retryError;
-      }
+      await reservation.release();
+      throw error;
     }
 
     try {
@@ -268,6 +290,8 @@ const createEmailVerificationService = ({
       ...(newEmail ? { email: newEmail } : {}),
     };
     const lock = user.lastVerificationEmailAt ? new Date(user.lastVerificationEmailAt) : { $exists: false };
+    // Admin resends are not customer-triggered, so they use no mailbox budget.
+    const reservation = countTowardLimit ? await reserveMail((budget) => budget.reserveRecipient(newEmail || user.email)) : null;
     let updated;
     try {
       updated = await User.findOneAndUpdate(
@@ -276,10 +300,14 @@ const createEmailVerificationService = ({
         { new: true }
       ).lean();
     } catch (error) {
+      await reservation?.release();
       if (isDuplicateKey(error)) throw new VerificationError(409, "EMAIL_IN_USE", "Email already in use", { fields: { email: "Email already in use" } });
       throw error;
     }
-    if (!updated) throw new VerificationError(429, "RESEND_COOLDOWN", "Please wait a moment before requesting another email.", { retryAfterSeconds: 1 });
+    if (!updated) {
+      await reservation?.release();
+      throw new VerificationError(429, "RESEND_COOLDOWN", "Please wait a moment before requesting another email.", { retryAfterSeconds: 1 });
+    }
 
     await withdrawQueuedLinks(user._id, "Superseded by a newer verification email");
     const message = await queueLink(updated, "account_verification", link.token);

@@ -1,6 +1,32 @@
+const crypto = require("crypto");
+const net = require("net");
+const { Types } = require("mongoose");
+
+// The counter's _id is derived from its key, so MongoDB's built-in unique _id
+// index keeps one counter per key even where the `key` index was never created
+// (production connects with autoIndex disabled).
+const counterId = (key) => new Types.ObjectId(crypto.createHash("sha256").update(key).digest("hex").slice(0, 24));
+
+// An IPv6 customer holds a whole /64, so limiting single addresses would be free
+// to get around. IPv4 (including its IPv6-mapped form) stays per address.
+const clientNetwork = (ip) => {
+  const address = String(ip || "").split("%")[0];
+  const mapped = address.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mapped) return mapped[1];
+  if (!net.isIPv6(address)) return address;
+  const [head, tail] = address.split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const rest = tail ? tail.split(":") : [];
+    const restLength = rest.length + (tail.includes(".") ? 1 : 0);
+    groups.push(...Array(8 - groups.length - restLength).fill("0"), ...rest);
+  }
+  return `${groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(":")}::/64`;
+};
+
 const retryAfterSeconds = (resetAt, time) => Math.max(1, Math.ceil((new Date(resetAt).getTime() - time.getTime()) / 1000));
 
-const createPersistentRateLimiter = ({ RateLimit, windowMs, max, keyFn = (req) => req.ip, message = "Too many requests, please try again later", now = () => new Date() }) => {
+const createPersistentRateLimiter = ({ RateLimit, windowMs, max, keyFn = (req) => clientNetwork(req.ip), message = "Too many requests, please try again later", now = () => new Date() }) => {
   if (!RateLimit) throw new Error("RateLimit model is required");
 
   const consume = async (key) => {
@@ -26,7 +52,7 @@ const createPersistentRateLimiter = ({ RateLimit, windowMs, max, keyFn = (req) =
       if (renewed) return { allowed: true, retryAfterSeconds: retryAfterSeconds(renewed.resetAt, time) };
 
       try {
-        const created = await RateLimit.create({ key, count: 1, resetAt: expires });
+        const created = await RateLimit.create({ _id: counterId(key), key, count: 1, resetAt: expires });
         return { allowed: true, retryAfterSeconds: retryAfterSeconds(created.resetAt, time) };
       } catch (error) {
         if (error?.code !== 11000) throw error;
@@ -40,6 +66,9 @@ const createPersistentRateLimiter = ({ RateLimit, windowMs, max, keyFn = (req) =
       // while this request raced it. Re-evaluate its real persisted state.
     }
   };
+
+  // Gives a slot back when the action it was reserved for did not happen.
+  const refund = (key) => RateLimit.findOneAndUpdate({ key, resetAt: { $gt: now() }, count: { $gt: 0 } }, { $inc: { count: -1 } }, { new: true });
 
   const middleware = async (req, res, next) => {
     const rawKey = keyFn(req);
@@ -57,7 +86,8 @@ const createPersistentRateLimiter = ({ RateLimit, windowMs, max, keyFn = (req) =
   };
 
   middleware.consume = consume;
+  middleware.refund = refund;
   return middleware;
 };
 
-module.exports = { createPersistentRateLimiter, retryAfterSeconds };
+module.exports = { clientNetwork, createPersistentRateLimiter, retryAfterSeconds };

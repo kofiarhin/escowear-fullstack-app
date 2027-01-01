@@ -111,7 +111,8 @@ const createMemoryModel = ({ uniques = [], hooks = {} } = {}) => {
   const docs = [];
 
   const checkUniques = (candidate, ignore) => {
-    uniques.forEach((path) => {
+    // Like MongoDB, _id is always unique, whatever other indexes exist.
+    new Set(["_id", ...uniques]).forEach((path) => {
       const value = getPath(candidate, path);
       if (value === undefined || value === null) return;
       if (docs.some((doc) => doc !== ignore && equals(getPath(doc, path), value))) {
