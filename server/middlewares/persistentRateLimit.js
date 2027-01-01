@@ -29,6 +29,7 @@ const retryAfterSeconds = (resetAt, time) => Math.max(1, Math.ceil((new Date(res
 const createPersistentRateLimiter = ({ RateLimit, windowMs, max, keyFn = (req) => clientNetwork(req.ip), message = "Too many requests, please try again later", now = () => new Date() }) => {
   if (!RateLimit) throw new Error("RateLimit model is required");
 
+  // A slot that is granted also returns its window's resetAt, which refund needs.
   const consume = async (key) => {
     // A duplicate-key race can happen when a new window receives its first
     // concurrent requests. Retry until an atomic operation either consumes a
@@ -37,23 +38,24 @@ const createPersistentRateLimiter = ({ RateLimit, windowMs, max, keyFn = (req) =
     for (;;) {
       const time = now();
       const expires = new Date(time.getTime() + windowMs);
+      const granted = ({ resetAt }) => ({ allowed: true, retryAfterSeconds: retryAfterSeconds(resetAt, time), resetAt });
       const incremented = await RateLimit.findOneAndUpdate(
         { key, resetAt: { $gt: time }, count: { $lt: max } },
         { $inc: { count: 1 } },
         { new: true }
       );
-      if (incremented) return { allowed: true, retryAfterSeconds: retryAfterSeconds(incremented.resetAt, time) };
+      if (incremented) return granted(incremented);
 
       const renewed = await RateLimit.findOneAndUpdate(
         { key, resetAt: { $lte: time } },
         { $set: { count: 1, resetAt: expires } },
         { new: true }
       );
-      if (renewed) return { allowed: true, retryAfterSeconds: retryAfterSeconds(renewed.resetAt, time) };
+      if (renewed) return granted(renewed);
 
       try {
         const created = await RateLimit.create({ _id: counterId(key), key, count: 1, resetAt: expires });
-        return { allowed: true, retryAfterSeconds: retryAfterSeconds(created.resetAt, time) };
+        return granted(created);
       } catch (error) {
         if (error?.code !== 11000) throw error;
       }
@@ -67,8 +69,10 @@ const createPersistentRateLimiter = ({ RateLimit, windowMs, max, keyFn = (req) =
     }
   };
 
-  // Gives a slot back when the action it was reserved for did not happen.
-  const refund = (key) => RateLimit.findOneAndUpdate({ key, resetAt: { $gt: now() }, count: { $gt: 0 } }, { $inc: { count: -1 } }, { new: true });
+  // Gives a slot back when the action it was reserved for did not happen. Only
+  // the window that granted it is touched: a renewed window has a later resetAt,
+  // so a late release cannot free a slot that someone else is holding.
+  const refund = (key, resetAt) => RateLimit.findOneAndUpdate({ key, resetAt: new Date(resetAt), count: { $gt: 0 } }, { $inc: { count: -1 } }, { new: true });
 
   const middleware = async (req, res, next) => {
     const rawKey = keyFn(req);

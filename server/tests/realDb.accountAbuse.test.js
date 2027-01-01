@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const { connectTestDb, skipReason } = require("./helpers/realDb");
 const { startTestApp, silentLogger } = require("./helpers/testApp");
 const { createPersistentRateLimiter } = require("../middlewares/persistentRateLimit");
+const { createAccountMailBudget } = require("../services/accountMailBudget");
 
 const startApp = async (t, models, now, sent) => {
   const ctx = await startTestApp({
@@ -67,4 +68,24 @@ test("account protections are atomic across instances on a real MongoDB", { skip
   assert.equal(signups.filter((response) => response.status === 201).length, 20);
   assert.equal(await db.models.User.countDocuments({ verificationRequired: true }), 20);
   assert.equal(await db.models.EmailOutbox.countDocuments({ kind: "account_verification" }), 20);
+});
+
+test("a mail reservation is released once, and only in the window that granted it, on a real MongoDB", { skip: skipReason() }, async (t) => {
+  const db = await connectTestDb();
+  t.after(db.close);
+  let time = new Date("2027-01-01T08:00:00.000Z");
+  const budget = createAccountMailBudget({ RateLimit: db.models.RateLimit, now: () => new Date(time) });
+  const reserve = () => budget.reserveRecipient("victim@example.test");
+  const count = async () => (await db.models.RateLimit.findOne({}).lean()).count;
+
+  const stale = await reserve();
+  time = new Date(time.getTime() + 24 * 60 * 60 * 1000);
+  const current = await reserve();
+  await reserve();
+  await reserve();
+  await Promise.all([stale.release(), stale.release()]);
+  assert.equal(await count(), 3);
+
+  await Promise.all(Array.from({ length: 8 }, () => current.release()));
+  assert.equal(await count(), 2);
 });

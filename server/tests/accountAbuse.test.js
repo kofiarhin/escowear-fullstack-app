@@ -7,6 +7,7 @@ const bcrypt = require("bcryptjs");
 const { createModels, startTestApp, silentLogger } = require("./helpers/testApp");
 const { createMemoryModel } = require("./helpers/memoryModel");
 const { createPersistentRateLimiter } = require("../middlewares/persistentRateLimit");
+const { createAccountMailBudget } = require("../services/accountMailBudget");
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -203,6 +204,45 @@ test("the recovery response does not wait for the mail server", async (t) => {
   assert.equal(response?.status, 202);
 });
 
+test("a late failure of an older send leaves the newer link and its cooldown in place", async (t) => {
+  let failFirst;
+  let attempts = 0;
+  const app = await start(t, { send: () => ((attempts += 1) === 1 ? new Promise((_, reject) => { failFirst = reject; }) : undefined) });
+  await addAccount(app);
+  await app.forgot(VICTIM);
+  app.clock.advance(5 * MINUTE);
+  await app.forgot(VICTIM);
+
+  failFirst(new Error("mail server timed out"));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  await app.forgot(VICTIM);
+  assert.equal(attempts, 2);
+  assert.equal((await reset(app, resetToken(app.sent[0]))).status, 200);
+});
+
+test("a send that never finishes blocks recovery for no longer than the cooldown", async (t) => {
+  let attempts = 0;
+  const app = await start(t, { send: () => ((attempts += 1) === 1 ? new Promise(() => {}) : undefined) });
+  await addAccount(app);
+  await app.forgot(VICTIM);
+  app.clock.advance(5 * MINUTE);
+  await app.forgot(VICTIM);
+  assert.equal((await reset(app, resetToken(app.sent[0]))).status, 200);
+});
+
+test("a reset link works until 30 minutes after it is sent, and not after", async (t) => {
+  const app = await start(t);
+  await addAccount(app);
+  await app.forgot(VICTIM);
+  app.clock.advance(30 * MINUTE);
+  assert.equal((await reset(app, resetToken(app.sent[0]))).status, 400);
+
+  await app.forgot(VICTIM);
+  app.clock.advance(30 * MINUTE - 1);
+  assert.equal((await reset(app, resetToken(app.sent[1]))).status, 200);
+});
+
 // --- Verification mail ---------------------------------------------------------
 
 test("cycling accounts through one address cannot exceed its daily verification mail", async (t) => {
@@ -304,6 +344,74 @@ test("sign-up fails closed, creating nothing, when the mail budget cannot be che
   assert.equal(response.body.code, "RATE_LIMIT_UNAVAILABLE");
   assert.equal(models.User.docs.length, 0);
   assert.equal(models.EmailOutbox.docs.length, 0);
+});
+
+// --- Mail reservations ---------------------------------------------------------
+
+const createBudget = (RateLimit = createMemoryModel({ uniques: ["key"] })) => {
+  const clock = createClock();
+  return { clock, budget: createAccountMailBudget({ RateLimit, now: clock.now }) };
+};
+const reserveTimes = async (count, reserve) => {
+  const reservations = [];
+  for (let index = 0; index < count; index += 1) reservations.push(await reserve(index));
+  return reservations;
+};
+
+test("releasing a reservation from an expired window frees nothing in the next one", async () => {
+  const { clock, budget } = createBudget();
+  const stale = await budget.reserveRecipient(VICTIM);
+  clock.advance(DAY);
+  await reserveTimes(5, () => budget.reserveRecipient(VICTIM));
+
+  await stale.release();
+
+  assert.equal((await budget.reserveRecipient(VICTIM)).allowed, false);
+});
+
+test("a late sign-up release returns only the slots whose window is still open", async () => {
+  const { clock, budget } = createBudget();
+  const stale = await budget.reserveSignup(VICTIM);
+  clock.advance(HOUR);
+  await reserveTimes(20, (index) => budget.reserveSignup(`burst-${index}@example.test`));
+
+  await stale.release();
+
+  assert.equal((await budget.reserveSignup("one-more@example.test")).allowed, false, "the new hourly window stays full");
+  const mailbox = await reserveTimes(6, () => budget.reserveRecipient(VICTIM));
+  assert.deepEqual(mailbox.map((reservation) => reservation.allowed), [true, true, true, true, true, false], "the daily mailbox slot came back");
+});
+
+test("releasing one reservation repeatedly, even at once, frees one slot", async () => {
+  const { budget } = createBudget();
+  const [first] = await reserveTimes(5, () => budget.reserveRecipient(VICTIM));
+
+  await Promise.all([first.release(), first.release(), first.release()]);
+  await first.release();
+
+  const next = await reserveTimes(2, () => budget.reserveRecipient(VICTIM));
+  assert.deepEqual(next.map((reservation) => reservation.allowed), [true, false]);
+});
+
+test("releasing a refused reservation frees nothing", async () => {
+  const { budget } = createBudget();
+  await reserveTimes(5, () => budget.reserveRecipient(VICTIM));
+  const refused = await budget.reserveRecipient(VICTIM);
+
+  await refused.release();
+
+  assert.equal((await budget.reserveRecipient(VICTIM)).allowed, false);
+});
+
+test("a sign-up counter outage does not use up the mailbox budget", async () => {
+  const store = createMemoryModel({ uniques: ["key"] });
+  const guard = (method) => (filter, ...rest) =>
+    filter.key === "mail:signups" ? Promise.reject(new Error("database unavailable")) : store[method](filter, ...rest);
+  const { budget } = createBudget({ findOneAndUpdate: guard("findOneAndUpdate"), create: guard("create"), findOne: guard("findOne") });
+
+  for (let index = 0; index < 5; index += 1) await assert.rejects(budget.reserveSignup(VICTIM));
+
+  assert.equal((await budget.reserveRecipient(VICTIM)).allowed, true);
 });
 
 // --- Request limiter -------------------------------------------------------------
